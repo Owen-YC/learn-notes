@@ -67,6 +67,9 @@ import {
   withKnownMarks,
   type Switches,
   RULE_CAP_NUDGE,
+  RULE_CAP_ORDER,
+  RULE_PROOF_SAME,
+  ruleAskText,
 } from '../hooks/notes'
 import { COEXIST_CASES, COEXIST_MIXED, type CoexistStore } from './fixtures/coexist19'
 import { ROUTE19_CALLS, ROUTE19_DIAG } from './fixtures/route19'
@@ -1153,19 +1156,24 @@ describe('1.10.0: 팀 규칙 연습 (G6): the note\'s prompt 1.9.0\'s, a team ru
     await ui.unmount()
   })
 
-  test('on, a made practice\'s first-try grade is sent as 1.12.0 sent it, to the byte (tests/fixtures/rule19.ts, 1.13.0 G6): the cap reads the reply after, never the request; a 틀림 is kept as the model gave it', async ($, on) => {
+  // 1.14.0 G6: a line with no use of the rule's name is decided by code with no request; the request rule19 pins is
+  // pinned here for a line holding it (the learner's answer the one changed part of the request).
+  const MINE_USE = INPUT_RULE19.mine.trimStart().replace('await fetch(', 'await apiRequest(')
+  const withUse = (prompt: string) => prompt.replace(`\n## 학습자의 답\n${INPUT_RULE19.mine.trimStart()}\n`, `\n## 학습자의 답\n${MINE_USE}\n`)
+
+  test('on, a made practice\'s first-try grade is sent as 1.12.0 sent it, to the byte (tests/fixtures/rule19.ts, 1.13.0 G6): the cap reads the reply after, never the request; a 맞음 code sees nothing against stays', async ($, on) => {
     const { w, calls, note } = await wrote($, on, ON, [OWN])
     expect(note().text).toBe(MADE_TEXT)
     const ui = await pane($)
     await ui.press({ key: 'note-drill' })
     const id = note().id
-    const swap = (prompt: string) => prompt.replace(`할 일: ${TASK}`, `할 일: ${RULE_FIX_TASK}`).replace(`확인: ${OUTPUT_RULE19.drill.check}`, `확인: ${MADE_CHECK}`)
+    const swap = (prompt: string) => withUse(prompt.replace(`할 일: ${TASK}`, `할 일: ${RULE_FIX_TASK}`).replace(`확인: ${OUTPUT_RULE19.drill.check}`, `확인: ${MADE_CHECK}`))
     const first = { model: 'haiku', effort: 'low', system: CHECK_SYSTEM, prompt: swap(OUTPUT_RULE19.grades.first), maxTokens: 480, timeoutMs: 60_000 }
-    // A 맞음 code sees against (the rule's name missing): the request the same, the grade lowered after it.
+    expect(first.prompt).toContain(MINE_USE)
     w.answer = '규칙: 지킴\n판정: 맞음\n피드백: 잘 바꿨습니다.'
-    await ui.input({ key: `drill-${id}`, text: INPUT_RULE19.mine.trimStart() })
+    await ui.input({ key: `drill-${id}`, text: MINE_USE })
     expect(calls.at(-1)).toEqual(first)
-    expect(note().drill?.firstTry).toMatchObject({ verdict: 'partial', feedback: '규칙이 쓰라는 `apiRequest` 없이 고쳤습니다' })
+    expect(note().drill).toMatchObject({ verdict: 'right', feedback: '잘 바꿨습니다.' })
     await ui.unmount()
   })
 
@@ -1175,10 +1183,10 @@ describe('1.10.0: 팀 규칙 연습 (G6): the note\'s prompt 1.9.0\'s, a team ru
     await ui.press({ key: 'note-drill' })
     const id = note().id
     const swap = (prompt: string) => prompt.replace(`할 일: ${TASK}`, `할 일: ${RULE_FIX_TASK}`).replace(`확인: ${OUTPUT_RULE19.drill.check}`, `확인: ${MADE_CHECK}`)
-    world1.answer = '규칙: 안 지킴\n판정: 틀림\n피드백: 아직 fetch를 씁니다.'
-    await ui.input({ key: `drill-${id}`, text: INPUT_RULE19.mine.trimStart() })
-    expect(calls.at(-1)).toEqual({ model: 'haiku', effort: 'low', system: CHECK_SYSTEM, prompt: swap(OUTPUT_RULE19.grades.first), maxTokens: 480, timeoutMs: 60_000 })
-    expect(note().drill).toMatchObject({ verdict: 'wrong', feedback: '아직 fetch를 씁니다.' })
+    world1.answer = '규칙: 지킴\n판정: 틀림\n피드백: 아직 고칠 곳이 있습니다.'
+    await ui.input({ key: `drill-${id}`, text: MINE_USE })
+    expect(calls.at(-1)).toEqual({ model: 'haiku', effort: 'low', system: CHECK_SYSTEM, prompt: withUse(swap(OUTPUT_RULE19.grades.first)), maxTokens: 480, timeoutMs: 60_000 })
+    expect(note().drill).toMatchObject({ verdict: 'wrong', feedback: '아직 고칠 곳이 있습니다.' })
     await ui.unmount()
   })
 
@@ -1195,6 +1203,84 @@ describe('1.10.0: 팀 규칙 연습 (G6): the note\'s prompt 1.9.0\'s, a team ru
     expect(note().drill).toMatchObject({ verdict: 'wrong', feedback: '아닙니다.' })
     await ui.unmount()
   })
+
+  // 1.14.0 G6: code grades first where it can tell. A line it proves does what the example does is right, a line with
+  // no use of the rule's name wrong, with no call either way; asked again before it decides (recheckRemap's rule).
+  test('on, code first (1.14.0 G6): the example with its values spread from an array is right with no call, its reason said by code; the finished practice names the ask for the real fix', async ($, on) => {
+    const { w, note } = await wrote($, on, ON, [OWN, REPLY2], [], {}, undefined, WRITE_USER2)
+    const ui = await pane($)
+    await ui.press({ key: 'note-drill' })
+    const id = note().id
+    const before = w.models.length
+    await ui.input({ key: `drill-${id}`, text: 'const res = await apiRequest(...[url, opts])' })
+    expect(w.models).toHaveLength(before)
+    expect(note().drill).toMatchObject({ verdict: 'right', feedback: RULE_PROOF_SAME })
+    expect(note().drill?.isRetried).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: ruleAskText('src/user.js', LINE2)! })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: DRILL_RULE_AFTER })).toBeUndefined()
+    await ui.unmount()
+    expect(w.journal().at(-1)!.text).toContain(RULE_PROOF_SAME)
+  })
+
+  test('on, code first (1.14.0 G6): a line with no use of the rule\'s name is wrong with no call, the rule\'s hint asked back; a try again without it ends wrong, with no call; one with it goes to the model', async ($, on) => {
+    const { w, note } = await wrote($, on, ON, [OWN, REPLY2], [], {}, undefined, WRITE_USER2)
+    const ui = await pane($)
+    await ui.press({ key: 'note-drill' })
+    const id = note().id
+    const before = w.models.length
+    await ui.input({ key: `drill-${id}`, text: 'const res = await request(url, opts)' })
+    expect(w.models).toHaveLength(before)
+    expect(note().drill?.firstTry).toMatchObject({ verdict: 'wrong', feedback: '규칙이 쓰라는 `apiRequest` 없이 고쳤습니다', nudge: `팀 규칙과 다를 수 있음: ${SAID} · 이 줄에서 바꿀 곳 한 군데를 찾아보세요` })
+    await ui.input({ key: `drill-${id}-again`, text: 'const res = await request2(url, opts)' })
+    expect(w.models).toHaveLength(before)
+    expect(note().drill).toMatchObject({ verdict: 'wrong', feedback: '규칙이 쓰라는 `apiRequest` 없이 고쳤습니다' })
+    await ui.unmount()
+  })
+
+  test('on, code first (1.14.0 G6): a first try without the rule\'s name, then one the model grades, sent with code\'s first grade as the feedback it got', async ($, on) => {
+    const second = await wrote($, on, ON, [OWN, REPLY2], [], {}, undefined, WRITE_USER2)
+    const ui2 = await pane($)
+    await ui2.press({ key: 'note-drill' })
+    const id2 = second.note().id
+    await ui2.input({ key: `drill-${id2}`, text: 'const res = await request(url, opts)' })
+    const sent = second.w.models.length
+    second.w.answer = '규칙: 지킴\n판정: 맞음\n피드백: 좋습니다.'
+    await ui2.input({ key: `drill-${id2}-again`, text: 'const res = await apiRequest(url, { ...opts })' })
+    expect(second.w.models).toHaveLength(sent + 1)
+    expect(second.w.models.at(-1)!).toContain('\n## 학습자의 첫 답과 받은 되묻기\n첫 답: const res = await request(url, opts)\n첫 판정: 틀림\n받은 피드백: 규칙이 쓰라는 `apiRequest` 없이 고쳤습니다\n')
+    expect(second.note().drill).toMatchObject({ verdict: 'right', isRetried: true })
+    await ui2.unmount()
+  })
+
+  test('on, the ceiling (1.14.0 G6): a 맞음 on the example with a member left out or the use call\'s values in another order is partly right, said by code; a 틀림 on them is kept', async ($, on) => {
+    const { w, note } = await wrote($, on, ON, [OWN, REPLY2], [], {}, undefined, WRITE_USER2)
+    const ui = await pane($)
+    await ui.press({ key: 'note-drill' })
+    const id = note().id
+    w.answer = '규칙: 지킴\n판정: 맞음\n피드백: 잘 바꿨습니다.'
+    await ui.input({ key: `drill-${id}`, text: 'const res = await apiRequest(opts, url)' })
+    expect(note().drill?.firstTry).toMatchObject({ verdict: 'partial', feedback: RULE_CAP_ORDER, nudge: RULE_CAP_NUDGE })
+    w.answer = '규칙: 지킴\n판정: 틀림\n피드백: await가 빠졌습니다.'
+    await ui.input({ key: `drill-${id}-again`, text: 'const res = apiRequest(url, opts)' })
+    expect(note().drill).toMatchObject({ verdict: 'wrong', feedback: 'await가 빠졌습니다.' })
+    await ui.unmount()
+  })
+
+  for (const when of ['never', 'before the line'] as const) {
+    test(`on, code first (1.14.0 G6) with the haiku row of a harness: modelOverrides turned ${when}: ${when === 'never' ? 'code decides' : 'nothing decided, no call, nothing kept'}`, { options: { model: 'haiku' } }, async ($, on) => {
+      const { w, note } = await wrote($, on, { models: { haiku: { isRuleWide: true, isRuleDrill: true } } }, [OWN, REPLY2], [], {}, undefined, WRITE_USER2)
+      const ui = await pane($)
+      await ui.press({ key: 'note-drill' })
+      const id = note().id
+      const before = w.models.length
+      if (when === 'before the line') w.settings = { user: { modelOverrides: { 'some-model-1': 'override-target-x' } } }
+      await ui.input({ key: `drill-${id}`, text: 'const res = await apiRequest(...[url, opts]);' })
+      expect(w.models).toHaveLength(before)
+      if (when === 'never') expect(note().drill).toMatchObject({ verdict: 'right', feedback: RULE_PROOF_SAME })
+      else expect(note().drill).toBeUndefined()
+      await ui.unmount()
+    })
+  }
 
   test('on, a note a turn\'s end wrote by itself with a tier-2 practice: the usage record counts two calls and one automatic note; with dailyAutoNotes 2, two such notes go before the limit; tier 1 counts one call', { options: { dailyAutoNotes: 2 } }, async ($, on) => {
     const { w, store } = await wrote($, on, ON, [OWN, REPLY2], [], {}, undefined, WRITE_USER2)

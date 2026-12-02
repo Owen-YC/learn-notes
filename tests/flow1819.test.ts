@@ -6,6 +6,7 @@ import type { LearnNote } from '../types'
 import {
   BASE_LEAD,
   DRILL_RULE_AFTER,
+  ruleAskText,
   IS_BASE_ASKED,
   IS_RULE_DRILL,
   IS_THINK_ASKED,
@@ -3021,6 +3022,8 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
   const MADE_CHECK = ruleFixCheck('fetcher')
   const MADE_NOTE = RULE_NOTE.replace(`- 할 일 (팀 규칙): ${TASK}`, `- 할 일 (팀 규칙): ${RULE_FIX_TASK}`).replace('- 확인: `getUser(1)` → 같은 사용자 정보가 나옵니다', `- 확인: ${MADE_CHECK}`)
   const escape = (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  /** The line under a finished rule practice while the switch is on (1.14.0 G6): the ask for the real fix. */
+  const ASK = ruleAskText('api.js', LINE)!
   const SHOWN = escape(`### 직접 해 보기 · api.js\n- 할 일 (팀 규칙): ${RULE_FIX_TASK}\n- 확인: ${MADE_CHECK}`)
   type Kept = { id: string; text: string; drill?: Record<string, unknown> }
   const noteOf = (store: Map<string, unknown>) => (store.get('history') as Record<string, { notes: Kept[] }>)['/proj']!.notes.at(-1)!
@@ -3136,12 +3139,13 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     expect(concept(store).reviewedAt).toBeUndefined()
     expect(store.get('slips')).toBeUndefined()
     expect(store.get('activity')).toEqual({ '2026-10-03': { notes: 1, right: 1, wrong: 0, drills: 1 } })
-    // Last, dim, nothing to press; one row of a pane 42 cells wide.
-    const after = await ui.find({ type: 'Text', text: DRILL_RULE_AFTER })
+    // Last, dim, nothing to press: the ask for the real fix (1.14.0 G6, on), two rows of a pane 56 cells wide at most.
+    const after = await ui.find({ type: 'Text', text: ASK })
     expect(after?.props).toMatchObject({ dimColor: true })
-    expect(cells(DRILL_RULE_AFTER)).toBeLessThanOrEqual(42)
+    expect(cells(ASK)).toBeLessThanOrEqual(104)
+    expect(await ui.find({ type: 'Text', text: DRILL_RULE_AFTER })).toBeUndefined()
     const drawn = JSON.stringify(await ui.drawn())
-    expect(drawn.lastIndexOf(DRILL_RULE_AFTER)).toBeGreaterThan(drawn.lastIndexOf('✓ 해냈습니다'))
+    expect(drawn.lastIndexOf(JSON.stringify(ASK).slice(1, -1))).toBeGreaterThan(drawn.lastIndexOf('✓ 해냈습니다'))
     expect(focusesOf(w).at(-1)).toBe('note-drill')
     const journal = w.journal().at(-1)!.text
     expect(journal).toMatch(/## \d{4}-\d{2}-\d{2} 직접 해 보기 \(\d\d:\d\d\)/)
@@ -3156,7 +3160,7 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     const before = JSON.stringify(concept(store))
     await ui.press({ key: 'note-drill' })
     w.answer = '규칙: 안 지킴\n판정: 맞음\n피드백: 결과는 같지만 fetch를 바로 부릅니다.'
-    await ui.input({ key: `drill-${id}`, text: 'const res = await fetch(`/u/${id}`, {})' })
+    await ui.input({ key: `drill-${id}`, text: 'const res = await fetcher(`/u/${id}`, {})' })
     await w.clock.settle()
     expect(w.models).toHaveLength(2)
     const asked = w.models[1]!
@@ -3170,7 +3174,7 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     expect(w.budgets.at(-1)).toBe(480)
     expect((await ui.find({ type: 'Text', text: '△ 거의 맞음' }))?.props.color).toBe('yellow')
     expect(await ui.find({ type: 'Markdown', text: '결과는 같지만 fetch를 바로 부릅니다.' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: DRILL_RULE_AFTER })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: ASK })).toBeDefined()
     expect(JSON.stringify(concept(store))).toBe(before)
     expect(store.get('slips')).toBeUndefined()
     expect(store.get('activity')).toEqual({ '2026-10-03': { notes: 1, right: 0, wrong: 1, drills: 1 } })
@@ -3183,7 +3187,7 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     const before = JSON.stringify(concept(store))
     await ui.press({ key: 'note-drill' })
     w.answer = '규칙: 안 지킴\n판정: 틀림\n피드백: 아직 fetch를 바로 부릅니다.\n되묻기: 팀이 쓰라는 함수는 무엇일까요?\n헷갈린 점: fetch와 fetcher가 같다고 봄\n유형: 기타'
-    await ui.input({ key: `drill-${id}`, text: 'const res = await window.fetch(`/u/${id}`)' })
+    await ui.input({ key: `drill-${id}`, text: 'const res = await fetcher(`/u/${uid}`)' })
     await w.clock.settle()
     expect((await ui.find({ type: 'Text', text: '✗ 아직입니다 · 한 번 더 고쳐 보세요' }))?.props.color).toBe('red')
     expect(await ui.find({ type: 'Markdown', text: '**되묻기:** 팀이 쓰라는 함수는 무엇일까요?' })).toBeDefined()
@@ -3191,13 +3195,13 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     expect(noteOf(store).drill).toMatchObject({ firstTry: { verdict: 'wrong' } })
     expect((noteOf(store).drill!.firstTry as Record<string, unknown>).slip).toBeUndefined()
     w.answer = '규칙: 안 지킴\n판정: 틀림\n피드백: 그대로 fetch입니다.'
-    await ui.input({ key: `drill-${id}-again`, text: 'const res = await self.fetch(`/u/${id}`)' })
+    await ui.input({ key: `drill-${id}-again`, text: 'const res = await fetcher(`/x/${id}`)' })
     await w.clock.settle()
     expect(w.models).toHaveLength(3)
     expect(w.models[2]).toContain('마지막 시도다. 되묻기는 쓰지 않는다.')
     expect(w.models[2]).toContain('## 개념\n팀 규칙\n')
     expect(await ui.find({ type: 'Text', text: '✗ 틀림' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: DRILL_RULE_AFTER })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: ASK })).toBeDefined()
     expect(JSON.stringify(concept(store))).toBe(before)
     expect(store.get('slips')).toBeUndefined()
     expect(store.get('activity')).toEqual({ '2026-10-03': { notes: 1, right: 0, wrong: 1, drills: 1 } })
@@ -3217,11 +3221,11 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     expect(w.models).toHaveLength(1)
     expect(await ui.find({ type: 'Text', text: '✗ 틀림' })).toBeDefined()
     expect(await ui.find({ type: 'Markdown', text: 'a로 예시 답을 읽어 보세요.' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: DRILL_RULE_AFTER })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: ASK })).toBeDefined()
     await ui.press({ key: 'note-drill-answer' })
     expect(await ui.find({ type: 'Text', text: '✗ 틀림 · 예시 답 봄' })).toBeDefined()
     expect(await ui.find({ type: 'Markdown', text: `**예시 답:** \`\` ${EXAMPLE} \`\`` })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: DRILL_RULE_AFTER })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: ASK })).toBeDefined()
     expect(JSON.stringify(concept(store))).toBe(before)
     expect(store.get('slips')).toBeUndefined()
     expect(store.get('activity')).toEqual({ '2026-10-03': { notes: 1, right: 0, wrong: 1, drills: 1 } })
@@ -3238,7 +3242,7 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     expect(await phone.find({ type: 'Input', key: `drill-${id}` })).toBeUndefined()
     await phone.press({ key: 'note-drill-answer' })
     expect(await phone.find({ type: 'Markdown', text: `**예시 답:** \`\` ${EXAMPLE} \`\`` })).toBeDefined()
-    expect(await phone.find({ type: 'Text', text: DRILL_RULE_AFTER })).toBeDefined()
+    expect(await phone.find({ type: 'Text', text: ASK })).toBeDefined()
     expect(w.models).toHaveLength(1)
     expect(store.get('activity')).toEqual({ '2026-10-03': { notes: 1, right: 0, wrong: 0 } })
     expect(JSON.stringify(concept(store))).toBe(before)

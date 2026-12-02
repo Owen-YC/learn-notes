@@ -55,8 +55,9 @@ describe('1.13.0: 팀 규칙 연습 (G6) grade cap: code holds a made practice\'
     const THREE = { line: 'print(a, b, c)', example: 'log.info(a, b, c)', above: 'a, b, c = 1, 2, 3', below: '' }
     const abc = capKnownNames(['@@ -1,2 +1,2 @@\n+a, b, c = 1, 2, 3\n+print(a, b, c)'])
     expect(cap('log.info(b, a, a)', abc, THREE, 'log.info', 'py')).toEqual({ why: 'swap', from: 'a', to: 'b' })
-    expect(cap('log.info(c, b, a)', abc, THREE, 'log.info', 'py')).toEqual({ why: 'swap', from: 'a', to: 'c' })
-    expect(cap('const res = await apiRequest(opts, url);')).toEqual({ why: 'swap', from: 'url', to: 'opts' })
+    // 1.14.0: the use call's own values in another order are 'order' (ruleGradeCap reads it before swap).
+    expect(cap('log.info(c, b, a)', abc, THREE, 'log.info', 'py')).toEqual({ why: 'order' })
+    expect(cap('const res = await apiRequest(opts, url);')).toEqual({ why: 'order' })
     const SHORT = { line: 'const res = await fetch(url, { headers, body });', example: 'const res = await apiRequest(url, { headers, body });' }
     const hb = capKnownNames(['@@ -1,2 +1,2 @@\n+const headers = {}, body = "", url = "u";\n+const res = await fetch(url, { headers, body });'])
     expect(cap('const res = await apiRequest(url, { body, headers });', hb, SHORT)).toBeUndefined()
@@ -73,7 +74,7 @@ describe('1.13.0: 팀 규칙 연습 (G6) grade cap: code holds a made practice\'
     expect(cap('hot = api_request(HOT_API, headers=hdrs, params=opts)', kw, KW, 'api_request', 'py')).toBeUndefined()
     expect(cap('hot = api_request(HOT_API, params=hdrs, headers=opts)', kw, KW, 'api_request', 'py')).toEqual({ why: 'swap', from: 'opts', to: 'hdrs' })
     const POS = { line: 'hot = requests.get(HOT_API, opts)', example: 'hot = api_request(HOT_API, opts)' }
-    expect(cap('hot = api_request(opts, HOT_API)', kw, POS, 'api_request', 'py')).toEqual({ why: 'swap', from: 'HOT_API', to: 'opts' })
+    expect(cap('hot = api_request(opts, HOT_API)', kw, POS, 'api_request', 'py')).toEqual({ why: 'order' })
     const MINUS = { line: "console.log('left', total - used);", example: "log.info('left', total - used);" }
     const tu = capKnownNames(['@@ -1,2 +1,2 @@\n+const total = 3, used = 1;\n+console.log(\'left\', total - used);'])
     expect(cap("log.info('left', used - total);", tu, MINUS, 'log.info')).toEqual({ why: 'swap', from: 'total', to: 'used' })

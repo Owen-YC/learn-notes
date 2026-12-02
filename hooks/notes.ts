@@ -4225,14 +4225,11 @@ function namesIn(pattern: string): string[] {
 }
 
 /**
- * The names a line's code looks a value up by (1.13.0 G6, ruleGradeCap), in order, from nameCode: not a member
- * (`.name`, `?.name`; a spread `...name` is looked up), an object key, a label or a ternary's middle (`name:`, lenient), a Python keyword argument
- * (`name=` inside a call), a decorator (`@name`), a TypeScript type (`as T`, `satisfies T`, `<T>(`, a declaration's
- * `: T`), nor a name the line binds for itself: arrow and lambda parameters, `for … of|in` and comprehension targets, a
- * `catch (e)`, a `function (…)`'s parameters, Python's `as` and `:=`, a declaration's targets (`const`, `let`, `var`; at a Python line's start, `a, b =`).
+ * The names a line's code (nameCode) binds for itself, and where a declaration's types are (1.13.0 G6, usedNames; factored
+ * out in 1.14.0 for bindingsOf with no change): arrow and lambda parameters, `for … of|in` and comprehension targets, a
+ * `catch (e)`, a `function (…)`'s parameters, Python's `as` and `:=`, a declaration's targets.
  */
-export function usedNames(line: string, lang: CapLang): string[] {
-  const code = nameCode(line, lang)
+function lineBound(code: string, lang: CapLang): { bound: Set<string>; typed: Set<number> } {
   const bound = new Set<string>()
   const bind = (pattern: string) => namesIn(pattern).forEach(name => bound.add(name))
   for (const m of code.matchAll(/\(([^()]*)\)\s*(?::[^=]*)?=>/g)) bind(m[1]!)
@@ -4259,6 +4256,19 @@ export function usedNames(line: string, lang: CapLang): string[] {
     const target = /^\s*([\p{L}_$][\p{L}\p{N}_$]*(?:\s*,\s*[\p{L}_$][\p{L}\p{N}_$]*)*|\([^()=]*\)|\[[^[\]=]*\])\s*(?::[^=]*)?=(?!=)/u.exec(code)
     if (target) bind(target[1]!)
   }
+  return { bound, typed }
+}
+
+/**
+ * The names a line's code looks a value up by (1.13.0 G6, ruleGradeCap), in order, from nameCode: not a member
+ * (`.name`, `?.name`; a spread `...name` is looked up), an object key, a label or a ternary's middle (`name:`, lenient), a Python keyword argument
+ * (`name=` inside a call), a decorator (`@name`), a TypeScript type (`as T`, `satisfies T`, `<T>(`, a declaration's
+ * `: T`), nor a name the line binds for itself: arrow and lambda parameters, `for … of|in` and comprehension targets, a
+ * `catch (e)`, a `function (…)`'s parameters, Python's `as` and `:=`, a declaration's targets (`const`, `let`, `var`; at a Python line's start, `a, b =`).
+ */
+export function usedNames(line: string, lang: CapLang): string[] {
+  const code = nameCode(line, lang)
+  const { bound, typed } = lineBound(code, lang)
   const names: string[] = []
   for (const m of code.matchAll(CAP_NAME)) {
     const at = m.index!
@@ -4395,6 +4405,9 @@ export type RuleGradeCap =
   | { why: 'rule-old'; name: string }
   | { why: 'name'; name: string }
   | { why: 'brackets' }
+  | { why: 'drop'; part: string }
+  | { why: 'add'; part: string }
+  | { why: 'order' }
   | { why: 'swap'; from: string; to: string }
 
 /**
@@ -4445,6 +4458,13 @@ export function ruleGradeCap(
   if (balanceOf(codeOf(mine, lang)) !== balanceOf(codeOf(drill.example, lang))) return { why: 'brackets' }
   const a = shapeTokens(codeOf(drill.example, lang), lang)
   const b = shapeTokens(codeOf(mine, lang), lang)
+  const typed = (name: string) => isTypedBase(name, root, file, lang)
+  const isBound = (name: string) => lang !== undefined && file.split('\n').some(line => bindingsOf(line, lang).has(name))
+  const part = ruleDropOf(a, b, false, lang, typed, isBound)
+  if (part !== undefined) return { why: 'drop', part }
+  const added = ruleDropOf(b, a, true, lang, typed)
+  if (added !== undefined) return { why: 'add', part: added }
+  if (isUseReorder(a, b, use)) return { why: 'order' }
   if (a.length === b.length) {
     const parts = use.split('.')
     const useAt = a.findIndex((_, i) => parts.every((part, k) => a[i + 2 * k]?.text === part && (k === 0 || a[i + 2 * k - 1]?.text === '.')))
@@ -4472,6 +4492,8 @@ export function ruleGradeCap(
 
 /** What a capped grade says (ruleGradeCap), one line by code in place of the model's words. */
 export const RULE_CAP_BRACKETS = '괄호나 따옴표가 고칠 줄과 다르게 닫힙니다'
+/** What a grade code holds short says when the use call's values come in another order (1.14.0 G6, ruleGradeCap's order). */
+export const RULE_CAP_ORDER = '넘기는 값의 차례가 고칠 줄과 다릅니다'
 /** The question a capped grade asks back for its try again when the line is not the rule's way short (no example in it). */
 export const RULE_CAP_NUDGE = '고칠 줄과 견주어 규칙 말고 바뀐 곳을 찾아보세요'
 /** Characters of a name or a value a capped grade's line shows at most (ruleCapText), `…` after a longer one. */
@@ -4489,9 +4511,519 @@ export function ruleCapText(cap: RuleGradeCap): string {
       return `이 노트의 코드에 없는 이름입니다: ${code(cap.name)}`
     case 'brackets':
       return RULE_CAP_BRACKETS
+    case 'drop':
+      return `예시 답에서 빠진 곳이 있습니다: ${code(cap.part)}`
+    case 'add':
+      return `예시 답에 없는 ${code(cap.part)} 부분을 붙였습니다`
+    case 'order':
+      return RULE_CAP_ORDER
     case 'swap':
       return `규칙 밖에서 바뀐 곳이 있습니다: ${code(cap.from)} → ${code(cap.to)}`
   }
+}
+
+/** Where the bracket opened at `open` closes in `tokens` (shapeTokens'), -1 when it does not. */
+function closeAt(tokens: readonly ShapeToken[], open: number): number {
+  let depth = 0
+  for (let i = open; i < tokens.length; i += 1) {
+    const one = tokens[i]!
+    if (one.kind !== 'mark') continue
+    if ('([{'.includes(one.text)) depth += 1
+    else if (')]}'.includes(one.text)) depth -= 1
+    if (depth === 0) return i
+  }
+  return -1
+}
+
+/**
+ * The language's own calls that are never the value they are given, whatever it holds (`len(x)` is no `x`): the only
+ * wrappers ruleDropOf says were left out. A kind's own call (`str`, `Number`), `abs`, `round`, `sorted`, an escape or
+ * a function the file or its imports give may hand back what it got on some data, and is the model's to grade; so may
+ * `iter(x)` where it is spread or looped over (`print(*iter(xs))` prints what `print(*xs)` prints).
+ */
+const DROP_WRAP: Readonly<Record<'js' | 'py', readonly string[]>> = {
+  js: ['isNaN', 'isFinite'],
+  py: ['len', 'sum', 'max', 'min', 'type', 'id', 'hash', 'ord', 'chr', 'range', 'enumerate', 'zip', 'map', 'filter', 'any', 'all', 'next', 'isinstance'],
+}
+
+/**
+ * Whether code knows what kind of value a name holds well enough that reading a member of it, or dropping one read,
+ * changes what a line gives (1.14.0 G6, ruleDropOf's member read): the rule's own object (`config`), or a name bound
+ * once in the file to `new Date(…)`, Python's
+ * `datetime(…)` / `date(…)` / `datetime.now(…)` and the like or a sum with `timedelta(…)`, or a plain number. Never a
+ * `new URL(…)` (`url.href` may stand for `url`), an import, a parameter or anything else: the model grades those.
+ */
+function isTypedBase(name: string, root: string, file: string, lang: CapLang): boolean {
+  if (name === root) return true
+  if (lang === undefined || file === '') return false
+  const lines = file.split('\n')
+  const binds = lines.filter(line => bindingsOf(line, lang).has(name))
+  if (binds.length !== 1) return false
+  const code = nameCode(binds[0]!, lang)
+  const escaped = name.replace(/[$]/g, '\\$&')
+  const def = new RegExp(lang === 'py' ? `^\\s*${escaped}\\s*=(?!=)\\s*(.+?)\\s*$` : `^\\s*(?:export\\s+)?(?:const|let|var)\\s+${escaped}\\s*=(?![=>])\\s*(.+?)\\s*;?\\s*$`, 'u').exec(codeOf(code, lang))
+  if (!def) return false
+  const value = def[1]!
+  if (/^-?\d[\d_]*(?:\.\d+)?$/.test(value)) return true
+  if (lang === 'js') return /^new\s+Date\s*\(/.test(value)
+  return /^(?:datetime\.)?(?:datetime|date)(?:\.(?:now|today|utcnow|fromisoformat|strptime|fromtimestamp|combine))?\s*\(/.test(value) || (/\btimedelta\s*\(/.test(value) && /[^\s(]\s*[+-]\s*[^\s=]/.test(value))
+}
+
+/**
+ * What a typed line left out of the example when it is the example with one part taken out and nothing else changed
+ * (1.14.0 G6, ruleGradeCap's drop): a call around a value it kept, of DROP_WRAP only and not bound in the file
+ * (`len(x)` → `x`), a member read of a value isTypedBase knows (`config.MSG_MAX` → `config`; not a method's name), a
+ * call's whole argument list (`toDateText()`), or an `await` whose value is assigned or passed (never a statement's
+ * own nor a `return await`). With `isMemberOnly` (ruleGradeCap's add, the two lines swapped) only the member read: the
+ * typed line reads `.name` of a typed value the example reads whole (`slot.startsAt` for `slot`, slot a `new Date`).
+ * The part as a cap shows it; undefined for any other line.
+ */
+function ruleDropOf(a: readonly ShapeToken[], b: readonly ShapeToken[], isMemberOnly: boolean, lang: CapLang, typed: (name: string) => boolean, isBound: (name: string) => boolean = () => false): string | undefined {
+  if (b.length >= a.length) return undefined
+  const mark = (i: number, text: string) => a[i]?.kind === 'mark' && a[i]!.text === text
+  // Whether b is a with the tokens at `out` taken out, and nothing else.
+  const without = (out: readonly number[]) => {
+    const left = a.filter((_, i) => !out.includes(i))
+    return left.length === b.length && left.every((one, i) => one.kind === b[i]!.kind && one.text === b[i]!.text)
+  }
+  const wraps = lang === undefined ? [] : DROP_WRAP[lang]
+  for (let i = 0; i < a.length; i += 1) {
+    const one = a[i]!
+    if (!isMemberOnly && one.kind === 'word' && one.text === 'await' && (mark(i - 1, '=') || mark(i - 1, '(') || mark(i - 1, ',')) && without([i])) return 'await'
+    if (mark(i, '.') && !mark(i - 1, '.') && a[i - 1]?.kind === 'name' && !mark(i - 2, '.') && !mark(i - 2, '?.') && typed(a[i - 1]!.text) && a[i + 1]?.kind === 'name' && !mark(i + 2, '(') && without([i, i + 1])) return `.${a[i + 1]!.raw}`
+    if (isMemberOnly || one.kind !== 'name' || mark(i - 1, '.') || !mark(i + 1, '(')) continue
+    const close = closeAt(a, i + 1)
+    if (close === -1) continue
+    if (close > i + 2 && wraps.includes(one.text) && !isBound(one.text) && without([i, i + 1, close])) return `${one.raw}(…)`
+    if (close > i + 2 && without([...Array(close - i - 2).keys()].map(k => i + 2 + k))) return `${one.raw}(…)`
+  }
+  return undefined
+}
+
+/**
+ * Whether a typed line calls the rule's use name with the example's own values in another order (1.14.0 G6,
+ * ruleGradeCap's order): the same tokens up to the call's `(` and after its `)`, the same top-level values, two or
+ * more, none named or spread (`k=`, `**`, `...`), in another order.
+ */
+function isUseReorder(a: readonly ShapeToken[], b: readonly ShapeToken[], use: string): boolean {
+  const parts = use.split('.')
+  const at = a.findIndex((_, i) => parts.every((part, k) => a[i + 2 * k]?.text === part && (k === 0 || a[i + 2 * k - 1]?.text === '.')))
+  if (at === -1) return false
+  const open = at + 2 * parts.length - 1
+  if (a[open]?.text !== '(' || a[open]?.kind !== 'mark') return false
+  const same = (x: ShapeToken | undefined, y: ShapeToken | undefined) => x !== undefined && y !== undefined && x.kind === y.kind && x.text === y.text
+  for (let i = 0; i <= open; i += 1) if (!same(a[i], b[i])) return false
+  const ca = closeAt(a, open)
+  const cb = closeAt(b, open)
+  if (ca === -1 || cb === -1 || a.length - ca !== b.length - cb) return false
+  for (let k = 1; ca + k < a.length; k += 1) if (!same(a[ca + k], b[cb + k])) return false
+  const args = (tokens: readonly ShapeToken[], close: number): string[] => {
+    const list: string[] = []
+    let text = ''
+    let depth = 0
+    for (let i = open + 1; i < close; i += 1) {
+      const one = tokens[i]!
+      if (one.kind === 'mark' && '([{'.includes(one.text)) depth += 1
+      else if (one.kind === 'mark' && ')]}'.includes(one.text)) depth -= 1
+      if (depth === 0 && one.kind === 'mark' && one.text === ',') {
+        list.push(text)
+        text = ''
+      } else text += `${one.kind}:${one.text} `
+    }
+    return [...list, text]
+  }
+  const x = args(a, ca)
+  const y = args(b, cb)
+  if (x.length < 2 || x.length !== y.length || x.some(one => one === '' || /^(?:name:\S+ mark:= (?!mark:=)|mark:\* |mark:\. mark:\. mark:\. )/.test(one))) return false
+  return JSON.stringify([...x].sort()) === JSON.stringify([...y].sort()) && JSON.stringify(x) !== JSON.stringify(y)
+}
+/**
+ * A line's code as tokens a proof compares (1.14.0 G6, ruleProof): names, values, and marks with the languages'
+ * multi-character operators kept whole (`a++b` is never `a + +b`), spaces dropped; a string by its text (shapeTokens'
+ * reading: quote kind and escapes alike), one holding code (`${`, an f-string's `{`) as it is written; a number by its
+ * value (Python's by its digits: `1.0` is no `1` there). Then the rewrites that never change what a line does:
+ * JavaScript's `a['id']` is `a.id`, `f(...[x, y])` is `f(x, y)` (the spread array the whole argument list), a
+ * TypeScript `as T` of a plain type goes; Python's `getattr(a, 'id')` is `a.id` (not for `'__x'`, which a class body
+ * would mangle as `a.__x`). A JavaScript number with a leading 0 is read as nothing (undefined). A last `;` goes unless the line below
+ * could join it (`(`, `[`, a template, `+`, `-`, `/`). Undefined for code it does not read so: a regular expression, a
+ * triple-quoted string, a string left open.
+ */
+export function canonTokens(code: string, lang: CapLang, isTs = false, below = ''): ShapeToken[] | undefined {
+  const marks = ['>>>=', '...', '===', '!==', '**=', '<<=', '>>=', '>>>', '//=', '??=', '&&=', '||=', '=>', '==', '!=', '<=', '>=', '&&', '||', '??', '?.', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '**', '<<', '>>', '//', ':=', '->']
+  const out: ShapeToken[] = []
+  const name = /^[\p{L}_$][\p{L}\p{N}_$]*/u
+  const keepSemi = lang !== 'py' && /^[([`+\-/]/.test(below.trim())
+  let text = code.trim()
+  if (!keepSemi) text = text.replace(/;\s*$/, '')
+  let i = 0
+  while (i < text.length) {
+    const rest = text.slice(i)
+    const space = /^\s+/.exec(rest)
+    if (space) {
+      i += space[0].length
+      continue
+    }
+    const str = /^(?<![\p{L}\p{N}_$])([rRbBuUfF]{0,2})('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)/u.exec(rest)
+    if (str && (lang !== 'js' || str[1] === '')) {
+      if (lang !== 'js' && (rest.startsWith(`${str[1]}'''`) || rest.startsWith(`${str[1]}"""`))) return undefined
+      const t = shapeTokens(str[0], lang)
+      if (t.length !== 1) return undefined
+      out.push(t[0]!)
+      i += str[0].length
+      continue
+    }
+    if (/^['"`]/.test(rest)) return undefined
+    const num = /^\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][-+]?\d+)?/.exec(rest)
+    if (num && !(i > 0 && /[\p{L}\p{N}_$]/u.test(text[i - 1]!))) {
+      // A JavaScript number with a leading 0 (`010`, `08`) is octal, or no number at all in strict code: no proof.
+      if (lang !== 'py' && /^0\d/.test(num[0])) return undefined
+      out.push({ kind: 'value', text: lang === 'py' ? num[0].replace(/_/g, '') : String(Number(num[0].replace(/_/g, ''))), raw: num[0] })
+      i += num[0].length
+      continue
+    }
+    const word = name.exec(rest)
+    if (word) {
+      out.push({ kind: 'name', text: word[0], raw: word[0] })
+      i += word[0].length
+      continue
+    }
+    if (lang !== 'py' && rest[0] === '/' && REGEX_BEFORE.test(text.slice(0, i))) return undefined
+    const mark = marks.find(one => rest.startsWith(one)) ?? rest[0]!
+    out.push({ kind: 'mark', text: mark, raw: mark })
+    i += mark.length
+  }
+  // The rewrites, each read from the left until none is left.
+  const isName = (t: ShapeToken | undefined, words: readonly string[] = []) => t?.kind === 'name' && !words.includes(t.text)
+  const ident = (t: ShapeToken | undefined) => t?.kind === 'value' && /^'[\p{L}_$][\p{L}\p{N}_$]*'$/u.test(t.text)
+  const at = (k: number, text: string) => out[k]?.kind === 'mark' && out[k]!.text === text
+  const keyword = ['return', 'typeof', 'void', 'delete', 'await', 'yield', 'in', 'of', 'new', 'case', 'throw', 'else', 'do', 'instanceof']
+  for (let changed = true; changed; ) {
+    changed = false
+    for (let k = 0; k < out.length && !changed; k += 1) {
+      if (lang === 'js' && at(k, '[') && ident(out[k + 1]) && at(k + 2, ']') && (isName(out[k - 1], keyword) || at(k - 1, ')') || at(k - 1, ']'))) {
+        out.splice(k, 3, { kind: 'mark', text: '.', raw: '.' }, { kind: 'name', text: out[k + 1]!.text.slice(1, -1), raw: out[k + 1]!.text.slice(1, -1) })
+        changed = true
+      } else if (lang === 'py' && isName(out[k]) && out[k]!.text === 'getattr' && !at(k - 1, '.') && at(k + 1, '(') && isName(out[k + 2]) && at(k + 3, ',') && ident(out[k + 4]) && at(k + 5, ')') && !/^'__(?!.*__'$)/.test(out[k + 4]!.text)) {
+        out.splice(k, 6, out[k + 2]!, { kind: 'mark', text: '.', raw: '.' }, { kind: 'name', text: out[k + 4]!.text.slice(1, -1), raw: out[k + 4]!.text.slice(1, -1) })
+        changed = true
+      } else if (lang === 'js' && at(k, '(') && at(k + 1, '...') && at(k + 2, '[') && (isName(out[k - 1], keyword) || at(k - 1, ')'))) {
+        let depth = 0
+        let end = -1
+        for (let j = k + 2; j < out.length; j += 1) {
+          if (out[j]!.kind === 'mark' && '([{'.includes(out[j]!.text)) depth += 1
+          else if (out[j]!.kind === 'mark' && ')]}'.includes(out[j]!.text)) depth -= 1
+          if (depth === 0) {
+            end = j
+            break
+          }
+        }
+        if (end !== -1 && at(end, ']') && at(end + 1, ')')) {
+          out.splice(end, 1)
+          out.splice(k + 1, 2)
+          changed = true
+        }
+      } else if (lang === 'js' && isTs && isName(out[k]) && out[k]!.text === 'as' && k > 0 && isName(out[k + 1])) {
+        let j = k + 2
+        while (at(j, '.') && isName(out[j + 1])) j += 2
+        while (at(j, '[') && at(j + 1, ']')) j += 2
+        if (j >= out.length || [')', ',', ']', '}', ';'].some(one => at(j, one))) {
+          out.splice(k, j - k)
+          changed = true
+        }
+      }
+    }
+  }
+  return out
+}
+
+/** Calls a value a single definition holds may make and still be the same wherever it is read (ruleProof's inline). */
+const PURE_CALLS: Readonly<Record<'js' | 'py', readonly string[]>> = {
+  js: ['String', 'Number', 'Boolean', 'parseInt', 'parseFloat', 'encodeURIComponent'],
+  py: ['str', 'int', 'float', 'bool', 'len', 'round', 'abs'],
+}
+
+/** How far above a practice's line a single definition is looked for (singleDefs). */
+const DEF_REACH = 40
+
+/**
+ * The names a line binds (1.14.0 G6, singleDefs' count): lineBound's, a function's, a class's or a Python def's name and
+ * its parameters, an import's names, and a name assigned anywhere on it (`a =`, `a +=`, `a++`, `--a`, a member or index
+ * of it assigned: `a.x =`, `a[i] =`). Read wide: a name too many only makes a proof rarer.
+ */
+export function bindingsOf(line: string, lang: CapLang): Set<string> {
+  const code = nameCode(line, lang)
+  const names = lineBound(code, lang).bound
+  const add = (pattern: string) => namesIn(pattern).forEach(one => names.add(one))
+  for (const m of code.matchAll(/\b(?:function\s*\*?|class|def)\s+([\p{L}_$][\p{L}\p{N}_$]*)\s*(?:\(([^)]*)\))?/gu)) {
+    names.add(m[1]!)
+    if (m[2] !== undefined) add(m[2])
+  }
+  const method = /^\s*(?:(?:async|static|get|set|public|private|protected)\s+)*\*?\s*(?!(?:if|for|while|switch|catch|with|return|function|else)\b)[\p{L}_$][\p{L}\p{N}_$]*\s*\(([^)]*)\)\s*(?::[^{]*)?\{/u.exec(code)
+  if (method) add(method[1]!)
+  if (/^\s*(?:import|from)\b/.test(code)) add(code)
+  const pattern = /^\s*\(?\s*([[{][^=]*[\]}])\s*\)?\s*=(?![=>])/.exec(code)
+  if (pattern) add(pattern[1]!)
+  for (const m of code.matchAll(/\bfor\s*\(\s*([^;]*?)\s+(?:of|in)\b/g)) add(m[1]!)
+  const id = '[\\p{L}_$][\\p{L}\\p{N}_$]*'
+  for (const m of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_$.])(${id})\\s*(?:(?:\\?\\.|\\.)\\s*${id}\\s*|\\[[^\\]]*\\]\\s*)*(?:\\*\\*|<<|>>>?|\\?\\?|&&|\\|\\||\\/\\/|[-+*/%&|^@:])?=(?![=>])`, 'gu'))) names.add(m[1]!)
+  for (const m of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_$.])(${id})\\s*(?:\\+\\+|--)|(?:\\+\\+|--)\\s*(${id})`, 'gu'))) names.add(m[1] ?? m[2]!)
+  return names
+}
+
+/** A single definition ruleProof may put in a name's place: its value's tokens, and whether that value is an object. */
+export type SingleDef = { tokens: ShapeToken[]; isObject: boolean }
+
+/**
+ * The names a practice's line may read that a single definition gives, each with its value (1.14.0 G6, ruleProof's
+ * inline), from the practice file as the window reads it now (`file`, never sent) and the note's other changes' new
+ * sides (`others`). Fail-closed, all of these hold: the file still has the practice's line at its row; the name's
+ * definition is one line above it, within DEF_REACH and in the same block (`const|let|var N = E`, Python `N = E`), and
+ * the name has no other binding in the file nor the other changes (bindingsOf); E has no `await`, `yield`, `=`, `++`,
+ * `--`, `=>`, `lambda`, `function` nor a comma outside brackets, calls only PURE_CALLS (no file binding them) or
+ * `new Date(…)` / `new URL(…)` with something inside, never a call's result; every name E reads has one binding or is
+ * the language's own (GIVEN_NAMES) with none; unless E is made of values, pure calls and names bound once to a plain
+ * value above it (no member, index, object, code string, parameter or list: what runs between cannot change it), the lines between run nothing (no call, assignment, loop, `await`,
+ * `yield`, `delete`, Python's `del`, function made; a plain declaration of another name E does not read, its value running nothing, is
+ * none) and close no block (a Python line indented less); an object (`new`, `{…}`, `[…]`) is named nowhere else in the
+ * file. A module's constant (its definition at the file's top level, E only values, operators and names of other such
+ * constants) holds its value anywhere below it, whatever runs between. Empty when none is.
+ */
+export function singleDefs(drill: Pick<Drill, 'line' | 'n' | 'file'>, lang: CapLang, file: string | undefined, others: readonly string[] = []): Map<string, SingleDef> {
+  const defs = new Map<string, SingleDef>()
+  if (file === undefined || lang === undefined) return defs
+  const lines = file.split('\n')
+  const at = drill.n - 1
+  if ((lines[at] ?? '').trim() !== drill.line.trim()) return defs
+  const counts = new Map<string, number>()
+  const count = (line: string) => bindingsOf(line, lang).forEach(one => counts.set(one, (counts.get(one) ?? 0) + 1))
+  lines.forEach(count)
+  for (const diff of others) for (const h of parseDiff(diff)) for (const raw of h.lines) if (raw.startsWith('+')) count(raw.slice(1))
+  const isTs = /\.[cm]?tsx?$/i.test(drill.file)
+  const indent = (line: string) => /^\s*/.exec(line)![0].replace(/\t/g, '    ').length
+  const pure = PURE_CALLS[lang]
+  const given = GIVEN_NAMES[lang]
+  const control = ['if', 'switch', 'return', 'typeof', 'void', 'elif', 'and', 'or', 'not', 'in', 'of', 'case', 'else', 'is', 'throw', 'raise', 'assert', 'instanceof']
+  const runs = (code: string) =>
+    /(?<![=!<>])=(?![=>])|\+\+|--|=>|\b(?:for|while|do|await|yield|delete|del|global|nonlocal|function|def|lambda|class|async|with|new|import)\b/.test(code) ||
+    [...code.matchAll(/([\p{L}\p{N}_$]+|[)\]])\s*\(/gu)].some(m => !control.includes(m[1]!) && !(pure.includes(m[1]!) && !counts.has(m[1]!) && !/\.\s*$/.test(code.slice(0, m.index!))))
+  const defOf = (line: string) => {
+    const code = codeOf(nameCode(line, lang), lang)
+    return lang === 'py' ? /^\s*([\p{L}_][\p{L}\p{N}_]*)\s*=(?!=)\s*(.+?)\s*$/u.exec(code) : /^\s*(?:export\s+)?(?:const|let|var)\s+([\p{L}_$][\p{L}\p{N}_$]*)\s*=(?![=>])\s*(.+?)\s*;?\s*$/u.exec(code)
+  }
+  // E as a definition's line writes it (strings kept), cut where its code was cut.
+  const valueOf = (line: string, name: string) => {
+    const raw = codeOf(line, lang).trim().replace(/;\s*$/, '')
+    return canonTokens(raw.slice(raw.indexOf('=', raw.indexOf(name) + name.length) + 1).trim(), lang, isTs)
+  }
+  // A module's constants, top down: a top-level definition whose value is values, operators and constants above it.
+  const constants = new Map<string, ShapeToken[]>()
+  let top = 0
+  lines.slice(0, at).forEach(line => {
+    const m = defOf(line)
+    const isTop = lang === 'py' ? indent(line) === 0 : top === 0
+    for (const ch of lang === 'py' ? '' : nameCode(line, lang)) top += '([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0
+    if (!m || !isTop || counts.get(m[1]!) !== 1) return
+    const tokens = valueOf(line, m[1]!)
+    const isConstant = (t: ShapeToken) =>
+      t.kind === 'value' ||
+      (t.kind === 'mark' && ['+', '-', '*', '/', '%', '(', ')'].includes(t.text)) ||
+      (t.kind === 'name' && constants.has(t.text)) ||
+      (t.kind === 'live' && !/\(/.test(t.text) && namesIn(nameCode(t.text, lang)).every(one => constants.has(one)))
+    if (tokens !== undefined && tokens.length > 0 && tokens.every(isConstant)) constants.set(m[1]!, tokens)
+  })
+  for (const [name, tokens] of constants) defs.set(name, { tokens, isObject: false })
+  // Names bound once to a plain value, with the row of that binding: a module's constant, or a value, a code string,
+  // operators, a PURE_CALLS call's result (whatever it was given) and other such names. A plain value is never changed
+  // in place, so what runs after its binding cannot change what it holds (`len(items)` is no such value: it reads `items`).
+  const plain = new Map<string, number>([...constants.keys()].map(name => [name, -1]))
+  const words = ['not', 'and', 'or', 'typeof', 'true', 'false', 'null', 'undefined', 'True', 'False', 'None', 'if', 'else', 'in', 'is']
+  const isPlain = (tokens: readonly ShapeToken[]) => {
+    let inside = 0
+    let isOpening = false
+    return tokens.every((t, j) => {
+      const before = tokens[j - 1]
+      const isOpen = t.kind === 'mark' && '([{'.includes(t.text)
+      const isClose = t.kind === 'mark' && ')]}'.includes(t.text)
+      if (inside > 0) {
+        inside += isOpen ? 1 : isClose ? -1 : 0
+        return true
+      }
+      if (isOpening) {
+        isOpening = false
+        inside = 1
+        return true
+      }
+      if (t.kind === 'value' || t.kind === 'live') return true
+      if (t.kind === 'mark') return !['.', '?.', '[', '{', ',', '=>', ':='].includes(t.text) && !/^[^=!<>]*=$/.test(t.text) && !(t.text === '(' && before !== undefined && before.kind === 'mark' && ')]'.includes(before.text))
+      if (words.includes(t.text)) return true
+      if (tokens[j + 1]?.kind === 'mark' && tokens[j + 1]!.text === '(') {
+        isOpening = pure.includes(t.text) && !counts.has(t.text) && !(before?.kind === 'mark' && ['.', '?.'].includes(before.text))
+        return isOpening
+      }
+      return t.kind === 'name' && plain.has(t.text)
+    })
+  }
+  for (let changed = true; changed; ) {
+    changed = false
+    lines.forEach((line, row) => {
+      const m = defOf(line)
+      if (!m || plain.has(m[1]!) || counts.get(m[1]!) !== 1) return
+      const tokens = valueOf(line, m[1]!)
+      if (tokens === undefined || tokens.length === 0 || !isPlain(tokens)) return
+      plain.set(m[1]!, row)
+      changed = true
+    })
+  }
+  for (let k = at - 1; k >= Math.max(0, at - DEF_REACH); k -= 1) {
+    const m = defOf(lines[k]!)
+    if (!m || defs.has(m[1]!) || counts.get(m[1]!) !== 1) continue
+    const between = lines.slice(k + 1, at)
+    // A line between runs nothing, or declares another name with a value that runs nothing and that E does not read.
+    const isQuiet = (line: string) => {
+      if (!runs(codeOf(nameCode(line, lang), lang))) return true
+      const other = defOf(line)
+      return other !== null && other[1] !== m[1] && !runs(other[2]!) && !(valueOf(lines[k]!, m[1]!) ?? []).some(one => one.text === other[1])
+    }
+    if (lang === 'py') {
+      if (indent(lines[at]!) < indent(lines[k]!) || between.some(line => line.trim() !== '' && indent(line) < indent(lines[k]!))) continue
+    } else {
+      let depth = 0
+      let isClosed = false
+      for (const line of between) {
+        for (const ch of nameCode(line, lang)) {
+          if ('([{'.includes(ch)) depth += 1
+          else if (')]}'.includes(ch)) depth -= 1
+          if (depth < 0) isClosed = true
+        }
+      }
+      if (isClosed) continue
+    }
+    const tokens = valueOf(lines[k]!, m[1]!)
+    if (tokens === undefined || tokens.length === 0) continue
+    let depth = 0
+    let isBad = false
+    const reads: string[] = []
+    tokens.forEach((t, i) => {
+      const before = tokens[i - 1]
+      const next = tokens[i + 1]
+      if (t.kind === 'mark') {
+        if ('([{'.includes(t.text)) depth += 1
+        else if (')]}'.includes(t.text)) depth -= 1
+        if (['=', '++', '--', '=>', ':=', '+=', '-=', '*=', '/=', '%=', '**=', '//=', '??=', '&&=', '||='].includes(t.text) || (t.text === ',' && depth === 0)) isBad = true
+        if (t.text === '(' && before !== undefined && (before.kind === 'mark' ? ')]'.includes(before.text) : false)) isBad = true
+        return
+      }
+      if (t.kind === 'live') {
+        if (/\(/.test(t.text)) isBad = true
+        reads.push(...namesIn(nameCode(t.text, lang)))
+      }
+      if (t.kind !== 'name' && t.kind !== 'word') return
+      if (['await', 'yield', 'lambda', 'function', 'async', 'class'].includes(t.text)) isBad = true
+      const isMember = before?.kind === 'mark' && (before.text === '.' || before.text === '?.')
+      if (next?.kind === 'mark' && next.text === '(') {
+        const isNew = before?.text === 'new'
+        if (isMember || !(isNew ? lang === 'js' && (t.text === 'Date' || t.text === 'URL') && !(tokens[i + 2]?.kind === 'mark' && tokens[i + 2]!.text === ')') : pure.includes(t.text))) isBad = true
+      }
+      if (!isMember && !(next?.kind === 'mark' && next.text === ':' && depth > 0) && t.text !== 'new') reads.push(t.text)
+    })
+    if (isBad || reads.some(one => one === m[1] || !(counts.get(one) === 1 || (given.has(one) && !counts.has(one))))) continue
+    // A value made of values, pure calls and names bound once to a plain value above it (not between: a loop may bind
+    // it again there), with no member, index, object or code string, is the same wherever its block reads it: what
+    // runs between cannot change it. Any other (one reading a parameter, a list, an object) must have nothing run between.
+    const operands = tokens.filter((one, i) => one.kind === 'name' && !words.includes(one.text) && !(tokens[i + 1]?.kind === 'mark' && tokens[i + 1]!.text === '('))
+    const isStable =
+      tokens.every(one => one.kind !== 'live' && one.text !== 'new' && !(one.kind === 'mark' && ['.', '?.', '[', '{'].includes(one.text))) &&
+      operands.every(one => plain.has(one.text) && !(plain.get(one.text)! > k && plain.get(one.text)! < at))
+    if (!isStable && !between.every(isQuiet)) continue
+    const isObject = tokens.some(t => t.text === 'new') || ['{', '['].includes(tokens[0]!.text)
+    if (isObject && lines.some((line, i) => i !== k && i !== at && holdsName(nameCode(line, lang), m[1]!))) continue
+    defs.set(m[1]!, { tokens, isObject })
+  }
+  return defs
+}
+
+/** Why code calls a typed line right with no model call (ruleProof): the example's own code, or with a name's value in its place. */
+export type RuleProof = { how: 'same' } | { how: 'inline'; name: string; isValue: boolean }
+
+/**
+ * Whether code can tell a made team-rule practice's typed line does what the example does (1.14.0 G6), with no model
+ * call: their tokens equal (canonTokens' rewrites), or equal once each name a single definition gives (singleDefs) is
+ * put in its value's place where it is a whole argument (inside `(…)` or `[…]`, between `(`/`,` and `,`/`)`), no
+ * call but a PURE_CALLS one closing before it on the line, the line not binding it itself. Undefined for any other line: the model grades it.
+ */
+export function ruleProof(drill: Pick<Drill, 'example' | 'file'> & Partial<Drill>, mine: string, lang: CapLang, defs: ReadonlyMap<string, SingleDef> = new Map()): RuleProof | undefined {
+  if (lang === undefined) return undefined
+  const isTs = /\.[cm]?tsx?$/i.test(drill.file)
+  const a = canonTokens(codeOf(drill.example, lang), lang, isTs, drill.below ?? '')
+  const b = canonTokens(codeOf(mine, lang), lang, isTs, drill.below ?? '')
+  if (a === undefined || b === undefined) return undefined
+  const same = (x: readonly ShapeToken[], y: readonly ShapeToken[]) => x.length === y.length && x.every((t, i) => t.kind === y[i]!.kind && t.text === y[i]!.text)
+  if (same(a, b)) return { how: 'same' }
+  if (defs.size === 0) return undefined
+  const inlined = (tokens: readonly ShapeToken[], line: string): { tokens: ShapeToken[]; names: string[] } => {
+    const bound = bindingsOf(line, lang)
+    const out: ShapeToken[] = []
+    const names: string[] = []
+    const stack: string[] = []
+    const calls: boolean[] = []
+    let isClosedCall = false
+    tokens.forEach((t, i) => {
+      const def = defs.get(t.text)
+      const prev = tokens[i - 1]
+      const next = tokens[i + 1]
+      const isPlace = prev?.kind === 'mark' && (prev.text === '(' || prev.text === ',') && next?.kind === 'mark' && (next.text === ')' || next.text === ',')
+      if (t.kind === 'name' && def !== undefined && !bound.has(t.text) && !isClosedCall && isPlace && (stack.at(-1) === '(' || stack.at(-1) === '[')) {
+        out.push(...def.tokens)
+        names.push(t.text)
+        return
+      }
+      // A call that closes before a place may change what a value reads there: one of PURE_CALLS or a group does not.
+      if (t.kind === 'mark' && '([{'.includes(t.text)) {
+        const isCall = t.text === '(' && prev !== undefined && (prev.kind === 'name' || (prev.kind === 'mark' && ')]'.includes(prev.text)))
+        const isPure = !isCall || (prev!.kind === 'name' && PURE_CALLS[lang].includes(prev!.text) && !(tokens[i - 2]?.kind === 'mark' && ['.', '?.'].includes(tokens[i - 2]!.text)))
+        stack.push(t.text)
+        calls.push(!isPure)
+      }
+      if (t.kind === 'mark' && ')]}'.includes(t.text)) {
+        stack.pop()
+        if (calls.pop()) isClosedCall = true
+      }
+      out.push(t)
+    })
+    return { tokens: out, names }
+  }
+  const x = inlined(a, drill.example)
+  const y = inlined(b, mine)
+  if ((x.names.length === 0 && y.names.length === 0) || !same(x.tokens, y.tokens)) return undefined
+  const fromExample = x.names.find(one => !y.names.includes(one))
+  return fromExample !== undefined ? { how: 'inline', name: fromExample, isValue: true } : { how: 'inline', name: y.names.find(one => !x.names.includes(one)) ?? x.names[0] ?? y.names[0]!, isValue: false }
+}
+
+/** What a proved line's grade says (ruleProof), by code: why it is right though it is not the example's text. */
+export const RULE_PROOF_SAME = '예시 답과 같은 일을 합니다 · 규칙대로 고쳤습니다'
+
+/** A proved line's feedback (1.14.0 G6, ruleProof): the reason, the name named (cut as ruleCapText cuts). */
+export function ruleProofText(proof: RuleProof): string {
+  if (proof.how === 'same') return RULE_PROOF_SAME
+  const code = tickCode([...proof.name].length > RULE_CAP_CODE ? `${[...proof.name].slice(0, RULE_CAP_CODE - 1).join('')}…` : proof.name)
+  return proof.isValue ? `${code} 자리에 그 값을 바로 넣었습니다 · 예시 답과 같은 일을 합니다` : `그 값이 든 이름을 썼습니다: ${code} · 예시 답과 같은 일을 합니다`
+}
+
+/** Characters of the line and of the file name a finished team-rule practice's ask quotes at most (ruleAskText), `…` after a longer one. */
+const RULE_ASK_LINE = 20
+const RULE_ASK_FILE = 16
+
+/**
+ * The line under a team-rule practice once it is over (1.14.0 G6, while 팀 규칙 연습 is on): what to ask Claude to make
+ * the real fix, the file and the line to change named (no row: the file may change meanwhile; a line written twice
+ * breaks the rule twice, and both are the fix). In 「」, never `"`, which the line may hold. Display only, never kept;
+ * undefined with no file name (drillView shows DRILL_RULE_AFTER then).
+ */
+export function ruleAskText(file: string, line: string): string | undefined {
+  const cutTo = (text: string, max: number) => ([...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text)
+  const name = baseName(file).trim()
+  if (name === '' || line.trim() === '') return undefined
+  return `Claude에게 이렇게 부탁합니다: 「${cutTo(name, RULE_ASK_FILE)}의 ${tickCode(cutTo(line.trim(), RULE_ASK_LINE))} 줄을 팀 규칙대로 고쳐 주세요」`
 }
 
 /**

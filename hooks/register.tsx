@@ -370,6 +370,11 @@ import {
   ruleCapText,
   ruleFixUse,
   ruleGradeCap,
+  ruleProof,
+  ruleProofText,
+  type RuleGradeCap,
+  singleDefs,
+  ruleAskText,
   RULE_CAP_NUDGE,
 } from './notes'
 
@@ -3947,34 +3952,53 @@ async function gradeDrill($: EngineInterface, cfg: Config, note: LearnNote, dril
   const sent = drillOf(shown.text, shown.changes, build.isRuleDrill)
   if (!sent) return { error: '이 줄은 지금 노트에서 빼는 파일에 있어 확인하지 않았습니다' }
   const name = isRule ? '팀 규칙' : ((await drillConcept($, note))?.one.name ?? '직접 해 보기')
-  const extra = sent.rule !== undefined ? { rule: sent.rule } : {}
-  const prompt = checkPrompt({ name, question: drillQuestion(sent), answer: sent.example, kind: 'modify' }, `${sent.indent}${mine}`, cfg.level, first, undefined, extra)
-  const asked = await askModel($, cfg, 'grade', { system: CHECK_SYSTEM, prompt, maxTokens: 480, timeoutMs: 60_000 })
-  if ('error' in asked) return { error: `확인하지 못했습니다: ${asked.error}` }
-  const parsed = parseCheck(asked.text, sent.rule !== undefined ? { rule: true } : {})
-  if (!parsed) {
-    void fault($, 'grade', 'unreadable', '직접 해 보기의 확인 결과를 읽지 못했습니다')
-    return { error: '확인 결과를 읽지 못했습니다. 다시 Enter를 눌러 보세요.' }
+  // A made team-rule practice is graded by code first where code can tell (1.14.0 G6): what the note's code and the
+  // file say, read before any call. A line code proves does what the example does (ruleProof) is right; one with no use
+  // of the rule's name (ruleGradeCap's rule-use) is wrong; neither is sent. Any other goes to the model as before, and
+  // what code holds against it (ruleGradeCap) only ever lowers its 맞음, once the call is back.
+  const use = build.isRuleDrill && sent.rule !== undefined ? ruleFixUse(sent.check) : undefined
+  let found: RuleGradeCap | undefined
+  let decided: { verdict: 'right' | 'wrong'; feedback: string } | undefined
+  if (use !== undefined) {
+    const file = await importsText($, sent.path, CAP_FILE_MAX)
+    // What the rule asking for that name says not to use, from the team file screened read just now (teamOf keeps it).
+    const team = await teamOf($, note.root)
+    const avoids = team === undefined ? [] : ruleAvoidsOf(team.rules, use)
+    const lang = pairLangOf(sent.file)
+    found = ruleGradeCap(sent, use, mine, capKnownNames(shown.changes.map(change => change.diff), file), lang, file, avoids)
+    const proof = found === undefined ? ruleProof(sent, mine, lang, singleDefs(sent, lang, file, shown.changes.filter(change => change.path !== sent.path).map(change => change.diff))) : undefined
+    if (proof !== undefined) decided = { verdict: 'right', feedback: ruleProofText(proof) }
+    else if (found?.why === 'rule-use') decided = { verdict: 'wrong', feedback: ruleCapText(found) }
+  }
+  let parsed: NonNullable<ReturnType<typeof parseCheck>>
+  if (decided !== undefined) parsed = { verdict: decided.verdict, feedback: decided.feedback }
+  else {
+    const extra = sent.rule !== undefined ? { rule: sent.rule } : {}
+    const prompt = checkPrompt({ name, question: drillQuestion(sent), answer: sent.example, kind: 'modify' }, `${sent.indent}${mine}`, cfg.level, first, undefined, extra)
+    const asked = await askModel($, cfg, 'grade', { system: CHECK_SYSTEM, prompt, maxTokens: 480, timeoutMs: 60_000 })
+    if ('error' in asked) return { error: `확인하지 못했습니다: ${asked.error}` }
+    const read = parseCheck(asked.text, sent.rule !== undefined ? { rule: true } : {})
+    if (!read) {
+      void fault($, 'grade', 'unreadable', '직접 해 보기의 확인 결과를 읽지 못했습니다')
+      return { error: '확인 결과를 읽지 못했습니다. 다시 Enter를 눌러 보세요.' }
+    }
+    parsed = read
   }
   // The note written again meanwhile (w): its practice is another, and this line's grade is not kept on it.
   const latest = (await read($, notes)).find(one => one.id === note.id)
   if (!latest || latest.text !== note.text || isDrillOver(latest.drill)) return { error: '그사이 노트를 다시 써서 이 줄은 확인하지 않았습니다' }
   // A made team-rule practice's right holds only where code sees nothing against it (1.13.0 G6, ruleGradeCap): the
-  // rule's name missing, the old way left, a name the note's code never shows, brackets closed otherwise, or another
-  // place of the example changed is partly right, said by code, with one try again. Never raised, never on another line.
-  // A try again is held to it too (its first try's code line goes with it as the feedback it got): a line code sees
-  // against is never right on either try.
+  // rule's name missing, the old way left, a name the note's code never shows, brackets closed otherwise, a part of the
+  // example left out or the use call's values in another order (1.14.0), or another place of the example changed is
+  // partly right, said by code, with one try again. Never raised, never on another line. A try again is held to it too
+  // (its first try's code line goes with it as the feedback it got): a line code sees against is never right on either try.
   // Asked again once the call is back (recheckRemap's rule, 1.13.0 cross-review 1): turned off meanwhile, code writes nothing.
-  const use = build.isRuleDrill && sent.rule !== undefined && parsed.verdict === 'right' && (await recheckRemap($)) ? ruleFixUse(sent.check) : undefined
-  const file = use === undefined ? undefined : await importsText($, sent.path, CAP_FILE_MAX)
-  // What the rule asking for that name says not to use, from the team file screened read just now (teamOf keeps it).
-  const team = use === undefined ? undefined : await teamOf($, note.root)
-  const avoids = use === undefined || team === undefined ? [] : ruleAvoidsOf(team.rules, use)
-  const cap = use === undefined ? undefined : ruleGradeCap(sent, use, mine, capKnownNames(shown.changes.map(change => change.diff), file), pairLangOf(sent.file), file, avoids)
+  const cap = decided === undefined && found !== undefined && parsed.verdict === 'right' && (await recheckRemap($)) ? found : undefined
   const graded = cap === undefined ? parsed : { ...parsed, verdict: 'partial' as const, feedback: ruleCapText(cap) }
   // The slip this line showed, asked for on its first grade only (after "모르겠어요" too), as a quiz's; a team rule's has none.
   const slip = !isRule && (first === undefined || isBlankAnswer(first.mine)) && graded.slip !== undefined ? { slip: graded.slip, slipType: graded.slipType ?? ('other' as const) } : {}
-  const capNudge = cap === undefined ? undefined : cap.why === 'rule-use' || cap.why === 'rule-old' ? drillRuleHint(sent.rule!) : RULE_CAP_NUDGE
+  const held = cap ?? (decided?.verdict === 'wrong' ? found : undefined)
+  const capNudge = held === undefined ? undefined : held.why === 'rule-use' || held.why === 'rule-old' ? drillRuleHint(sent.rule!) : RULE_CAP_NUDGE
   const nudge = first === undefined && graded.verdict !== 'right' ? (capNudge ?? keptNudge(graded.nudge, sent.example)) : undefined
   if (nudge !== undefined && graded.verdict !== 'right') {
     return keepDrillTry($, note.id, { mine: line, verdict: graded.verdict, feedback: graded.feedback, nudge, at: now, ...slip })
@@ -6558,7 +6582,7 @@ function drillView($: EngineInterface, cfg: Config, note: LearnNote, drill: Dril
       {/* A team-rule practice over (1.9.0 F2): it changed no file, and the real fix is Claude's. Nothing to press. */}
       {isOver && drill.rule !== undefined && (
         <Text dimColor wrap="wrap">
-          {DRILL_RULE_AFTER}
+          {(build.isRuleDrill ? ruleAskText(drill.file, drill.line) : undefined) ?? DRILL_RULE_AFTER}
         </Text>
       )}
     </Box>
