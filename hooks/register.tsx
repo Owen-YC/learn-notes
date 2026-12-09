@@ -749,7 +749,10 @@ async function remapState($: EngineInterface, model: MeasuredModel): Promise<Rem
       await $.env.get('CLAUDE_CODE_USE_GATEWAY'),
     ]
     if (providers.some(isSet)) return 'provider'
-    const overrides = await $.settings.read({ key: 'modelOverrides' })
+    // Claude Code before 2.1.304 takes no `{ key }` and answers the whole merge for it, which read as overridden
+    // whenever any setting was set (checked on 2.1.289, 2.1.303, 2.1.304): there the whole merge, then its key. From
+    // 2.1.304, and where the version cannot be read, the keyed read as 1.10.0 to 1.13.0 made it.
+    const overrides = (await takesSettingsKey($)) ? await $.settings.read({ key: 'modelOverrides' }) : (await $.settings.read()).modelOverrides
     return overrides === undefined || overrides === null || (isRecord(overrides) && Object.keys(overrides).length === 0) ? 'kept' : 'overridden'
   } catch {
     return 'unreadable'
@@ -850,6 +853,16 @@ function capsOf(version: string | undefined): PaneCaps {
   if (!m) return PANE_CAPS_ALL
   const n = Number(m[1]) * 1_000_000 + Number(m[2]) * 1_000 + Number(m[3])
   return { scroll: n >= 2_001_337, maxLines: n >= 2_001_326, glyph: n >= 2_001_295 }
+}
+/** Whether `$.settings.read` takes `{ key }` (Claude Code 2.1.304 and later; an unreadable version counts as yes). */
+async function takesSettingsKey($: EngineInterface): Promise<boolean> {
+  try {
+    const one = await $.session.version()
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(one.base ?? one.version ?? '')
+    return !m || Number(m[1]) * 1_000_000 + Number(m[2]) * 1_000 + Number(m[3]) >= 2_001_304
+  } catch {
+    return true
+  }
 }
 /** This engine's caps, read once a load; a build with no `$.session.version` at all is an old one. */
 function paneCapsOf($: EngineInterface): Promise<PaneCaps> {

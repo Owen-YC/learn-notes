@@ -94,7 +94,7 @@ import {
   world,
   contextOf,
   keyLineOf,
-  rewrite, pressStart } from './flowkit'
+  rewrite, pressStart, busyMark, expectBusy } from './flowkit'
 
 
 test('a turn that edits files becomes a written, saved note', async ($, on) => {
@@ -523,9 +523,11 @@ test('prev and next walk between notes, and the newest is followed', async ($, o
   await finish(w)
   await ui.redraw()
   expect(await contextOf(ui)).toBe('◀ 2/2 ▶ · 01:00 · 요청 t2')
-  // Named for a screen reader by what they do, the arrow their face.
-  expect((await ui.find({ type: 'Button', key: 'prev' }))?.props).toMatchObject({ hotkey: 'p', label: '이전 노트' })
-  expect((await ui.find({ type: 'Button', key: 'next' }))?.props).toMatchObject({ hotkey: 'n', label: '다음 노트' })
+  // Named for a screen reader by what they do, the arrow their face; before 2.1.295 a Button takes no face of its
+  // own, so the arrow goes in the label (pane114 holds both).
+  const [prevLabel, nextLabel] = /^2\.1\.(2[0-8]\d|29[0-4])(\D|$)/.test(w.engine) ? ['◀ 이전', '다음 ▶'] : ['이전 노트', '다음 노트']
+  expect((await ui.find({ type: 'Button', key: 'prev' }))?.props).toMatchObject({ hotkey: 'p', label: prevLabel })
+  expect((await ui.find({ type: 'Button', key: 'next' }))?.props).toMatchObject({ hotkey: 'n', label: nextLabel })
 
   await ui.press({ key: 'prev' })
   expect(await contextOf(ui)).toBe('◀ 1/2 ▶ · 01:00 · 요청 t1')
@@ -1665,13 +1667,13 @@ test('the pane quiz asks once while the model answers, and says why when it coul
   w.answer = THREE_QUESTIONS
   await pressStart(ui)
   await w.clock.settle()
-  expect(await ui.find({ type: 'Progress', text: '문제를 만드는 중입니다' })).toBeDefined()
+  expect(await busyMark(ui, '문제를 만드는 중입니다')).toBeDefined()
   // 1.14.0: nothing to press while it is made, neither s nor q.
   expect(await ui.find({ type: 'Button', key: 'quiz-new' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'review' })).toBeUndefined()
   // A new session start meanwhile (no reload) still shows the request going.
   await start($)
-  expect(await ui.find({ type: 'Progress', text: '문제를 만드는 중입니다' })).toBeDefined()
+  expect(await busyMark(ui, '문제를 만드는 중입니다')).toBeDefined()
   w.release()
   await w.clock.settle()
   expect(w.models).toHaveLength(1)
@@ -2449,7 +2451,7 @@ test('no new quiz while an answer is graded, and the answer cannot be graded twi
   w.answer = '판정: 틀림\n피드백: 아닙니다.'
   void ui.input({ key: mineKey(store, 0), text: '내 답' })
   await w.clock.advance(1)
-  expect(await ui.find({ type: 'Progress', text: '채점하는 중입니다' })).toBeDefined()
+  expect(await busyMark(ui, '채점하는 중입니다')).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'quiz-new' })).toBeUndefined()
   // t under a note is no quiz since 1.7.0 (a note before it has none): nothing there makes one.
   await ui.press({ key: 'view-note' })
@@ -2533,7 +2535,7 @@ test('questions under two notes are answered each in its own place (review)', as
   expect(first).not.toBe(second)
   void ui.input({ key: first, text: '첫 노트 질문' })
   await w.clock.advance(1)
-  expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '답을 쓰는 중입니다', color: 'cyan' })
+  await expectBusy(ui, '답을 쓰는 중입니다')
   w.release()
   await w.clock.settle()
   expect(await ui.find({ type: 'Text', text: '질문 · 첫 노트 질문' })).toBeDefined()
@@ -2713,7 +2715,7 @@ test('r leaves the question field as it was, and does nothing while another answ
   const calls = w.models.length
   await ui.press({ key: 'trace' })
   expect(w.models.length).toBe(calls)
-  expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '답을 쓰는 중입니다', color: 'cyan' })
+  await expectBusy(ui, '답을 쓰는 중입니다')
   w.release()
   await w.clock.settle()
   await ui.unmount()
@@ -4145,7 +4147,7 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     w.model = 'hold'
     w.answer = '판정: 맞음\n피드백: 정확합니다.'
     await ui.input({ key: mineKey(store, 0), text: '바깥 변수' })
-    expect(await ui.find({ type: 'Progress', text: '채점하는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '채점하는 중입니다')).toBeDefined()
     expect((await learn($, 'quiz 힌트')).text).toContain('2번 힌트\n\n둘째 힌트')
     expect((await learn($, 'quiz 힌트 1')).text).toBe('1번은 지금 Claude가 채점하고 있습니다. 채점이 끝난 뒤 다시 보세요.')
     w.release()
@@ -4184,7 +4186,7 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     w.model = 'hold'
     w.answer = '판정: 맞음\n피드백: 정확합니다.'
     await ui.input({ key: mineKey(store, 1), text: '바깥 변수' })
-    expect(await ui.find({ type: 'Progress', text: '채점하는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '채점하는 중입니다')).toBeDefined()
     expect(await ui.find({ type: 'Text', text: NOTICE })).toBeUndefined()
     w.release()
     await w.clock.settle()
@@ -4301,7 +4303,7 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     w.answer = 'Q1: 문제 하나\nA1: 답 하나'
     await ui.press({ key: 'review' })
     // Being made, then answered: the review is on show, and q is gone.
-    expect(await ui.find({ type: 'Progress', text: '문제를 만드는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '문제를 만드는 중입니다')).toBeDefined()
     expect(await ui.find({ type: 'Button', key: 'review' })).toBeUndefined()
     w.release()
     await w.clock.settle()

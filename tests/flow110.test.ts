@@ -457,6 +457,22 @@ describe('1.10.0: 모델별 갈래 (G7): the model setting and level pick the sw
     expect(w.settingsReads).toBe(1)
   })
 
+  // 1.14.0: Claude Code before 2.1.304 takes no `{ key }` on a settings read and answers the whole merge for it, which
+  // 1.10.0 to 1.13.0 read as overridden whenever any setting was set. Before 2.1.304 the whole merge is read and its
+  // modelOverrides looked at; from 2.1.304 the keyed read stands as it was. Both read the same verdict. (The engine
+  // answers a keyed read by projecting the merge, so the world's hook never sees the key; the bytes stay 1.13.0's.)
+  for (const engine of ['2.1.289', '2.1.303', '2.1.304', '2.1.340'] as const) {
+    test(`on Claude Code ${engine} the settings read ${engine < '2.1.304' ? 'is the whole merge' : 'names its key'}: other keys alone keep the route, modelOverrides turns it off`, { options: { model: 'haiku' } }, async ($, on) => {
+      const w = world(on)
+      w.engine = engine
+      w.settings = { user: { model: 'sonnet', cleanupPeriodDays: 40 } }
+      await start($)
+      expect(modelSaid((await learn($, '진단')).text ?? '')).toBe('haiku(이 모델에서 켠 기능: 팀 규칙 표지 넓힘 · 비슷한 코드)')
+      w.settings = { user: { model: 'sonnet', ...OVERRIDES } }
+      expect(modelSaid((await learn($, '진단')).text ?? '')).toBe('haiku(modelOverrides 설정을 둠 · 모델별 기능 모두 끔)')
+    })
+  }
+
   test('an empty modelOverrides in every source: the route stands, read again by /learn 진단', { options: { model: 'sonnet' } }, async ($, on) => {
     const w = world(on)
     w.settings = Object.fromEntries(SOURCES.map(source => [source, { modelOverrides: {} }]))

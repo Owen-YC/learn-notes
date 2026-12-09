@@ -6,7 +6,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, HINTED_QUESTIONS, THREE_CONCEPTS, THREE_QUESTIONS, cells, contextOf, focusesOf, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
+import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, HINTED_QUESTIONS, THREE_CONCEPTS, THREE_QUESTIONS, cells, contextOf, expectBusy, focusesOf, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
 
 const DAY = 86_400_000
 /** A Claude Code that takes every prop the frame draws with. */
@@ -98,7 +98,7 @@ test('while the quiz is made: a moving mark in the body, no button; a make that 
   w.answer = '문제를 못 만들겠어요'
   await pressStart(ui)
   await w.clock.settle()
-  expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '문제를 만드는 중입니다', color: 'cyan' })
+  await expectBusy(ui, '문제를 만드는 중입니다')
   for (const key of ['quiz-new', 'review']) expect(await ui.find({ type: 'Button', key })).toBeUndefined()
   w.release()
   await w.clock.settle()
@@ -180,7 +180,7 @@ test('grading: the body keeps the answer sent, a moving mark in the footer; fail
   w.answer = RIGHT
   void ui.input({ key: mineKey(store, 0), text: '바깥 변수를 기억해서' })
   await w.clock.advance(1)
-  expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '채점하는 중입니다', color: 'cyan' })
+  await expectBusy(ui, '채점하는 중입니다')
   expect(await ui.find({ type: 'Text', text: '내 답: 바깥 변수를 기억해서' })).toMatchObject({ props: { dimColor: true } })
   expect(await ui.find({ type: 'Input', key: mineKey(store, 0) })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'quiz-new' })).toBeUndefined()

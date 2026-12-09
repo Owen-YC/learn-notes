@@ -91,7 +91,7 @@ import {
   world,
   contextOf,
   keyLineOf,
-  rewrite, pressStart } from './flowkit'
+  rewrite, pressStart, busyMark, expectBusy } from './flowkit'
 
 
 
@@ -1219,7 +1219,7 @@ describe('1.7.0: notes that do not get lost: one try again, a reload taken up, t
     expect(w.models).toHaveLength(2)
     const ui = await pane($)
     // 1.14.0: a moving mark (Progress) while it is written, and no w meanwhile: nothing to press until it is done.
-    expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '다시 불러와 이어서 씁니다', color: 'cyan' })
+    await expectBusy(ui, '다시 불러와 이어서 씁니다')
     expect(await ui.find({ type: 'Button', key: 'write' })).toBeUndefined()
     w.release()
     await w.clock.settle()
@@ -1352,7 +1352,7 @@ describe('1.7.0: notes that do not get lost: one try again, a reload taken up, t
     await w.clock.settle()
     await w.clock.advance(5_000)
     expect((await ui.find({ type: 'Text', text: WAITING }))?.props.color).toBe('yellow')
-    expect(await ui.find({ type: 'Progress' })).toBeUndefined()
+    expect(await busyMark(ui)).toBeUndefined()
     expect(await ui.find({ type: 'Button', key: 'write', text: '지금 쓰기' })).toBeDefined()
     await w.clock.advance(35_000)
     expect(await ui.find({ type: 'Markdown', text: /let을 const로/ })).toBeDefined()
@@ -2221,7 +2221,7 @@ describe('1.7.0: a question asked back, and one try again (D4)', () => {
     w.model = 'hold'
     w.answer = RIGHT
     await ui.input({ key: `${mineKey(store, 0)}-again`, text: '바깥 함수의 변수 환경' })
-    expect(await ui.find({ type: 'Progress', text: '채점하는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '채점하는 중입니다')).toBeDefined()
     await ui.press({ key: 'view-concepts' })
     await ui.press({ key: 'view-quiz' })
     await ui.press({ key: 'view-concepts' })
@@ -2707,7 +2707,7 @@ describe('1.7.0: a question asked back, and one try again (D4)', () => {
     w.model = 'hold'
     await pressStart(ui)
     await pressStart(ui)
-    expect(await ui.find({ type: 'Progress', text: '문제를 만드는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '문제를 만드는 중입니다')).toBeDefined()
     expect(await ui.find({ type: 'Input', key: again })).toBeDefined()
     const calls = w.models.length
     await ui.input({ key: again, text: '1' })
@@ -4548,7 +4548,7 @@ describe('1.7.0: 직접 해 보기, a note\'s practice on t (D8)', () => {
     await ui.press({ key: 'note-drill' })
     w.model = 'hold'
     await ui.input({ key: `drill-${id}`, text: 'return `안녕하세요, ${name ? name : "손"}님!`' })
-    expect(await ui.find({ type: 'Progress', text: '확인하는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '확인하는 중입니다')).toBeDefined()
     // Written again meanwhile, its call answered at once.
     w.model = 'ok'
     w.answer = PRACTICE_NOTE.replace('이름을 받아 인사하는 함수를 만들었습니다', '이름을 받아 공손하게 인사하는 함수입니다')
@@ -4619,7 +4619,7 @@ describe('1.7.0: 직접 해 보기, a note\'s practice on t (D8)', () => {
     w.model = 'hold'
     w.answer = '읽을 수 없는 답'
     await ui.input({ key: `drill-${id}`, text: 'return `안녕하세요, ${name ? name : "손"}님!`' })
-    expect(await ui.find({ type: 'Progress', text: '확인하는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '확인하는 중입니다')).toBeDefined()
     isGone = true
     w.release()
     await w.clock.settle()
@@ -4627,17 +4627,17 @@ describe('1.7.0: 직접 해 보기, a note\'s practice on t (D8)', () => {
     // The next load's session start: nothing is checking any more.
     await start($)
     await w.clock.settle()
-    expect(await ui.find({ type: 'Progress', text: '확인하는 중입니다' })).toBeUndefined()
+    expect(await busyMark(ui, '확인하는 중입니다')).toBeUndefined()
     expect((await ui.find({ type: 'Input', key: `drill-${id}` }))?.props.value).toBe('return `안녕하세요, ${name ? name : "손"}님!`')
     // A session start while a check of this load runs (a call that takes its time) leaves it running.
     w.replies = ['timeout']
     await ui.input({ key: `drill-${id}`, text: 'return `안녕하세요, ${name ? name : "손"}님!`' })
-    expect(await ui.find({ type: 'Progress', text: '확인하는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '확인하는 중입니다')).toBeDefined()
     await start($)
-    expect(await ui.find({ type: 'Progress', text: '확인하는 중입니다' })).toBeDefined()
+    expect(await busyMark(ui, '확인하는 중입니다')).toBeDefined()
     await w.clock.advance(60_000)
     await w.clock.settle()
-    expect(await ui.find({ type: 'Progress', text: '확인하는 중입니다' })).toBeUndefined()
+    expect(await busyMark(ui, '확인하는 중입니다')).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /^확인하지 못했습니다/ })).toBeDefined()
     await ui.unmount()
   })

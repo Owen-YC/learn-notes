@@ -103,7 +103,7 @@ import {
   world,
   contextOf,
   keyLineOf,
-  rewrite, pressStart } from './flowkit'
+  rewrite, pressStart, busyMark, expectBusy } from './flowkit'
 
 
 /**
@@ -1842,7 +1842,7 @@ describe('1.8.0: 생각해 보기 at the end of r\'s walk-through, answered in t
     // While it is being answered, the line goes with the field.
     w.model = 'hold'
     await ui.input({ key, text: '0이요' })
-    expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '답을 쓰는 중입니다', color: 'cyan' })
+    await expectBusy(ui, '답을 쓰는 중입니다')
     expect(await hintsOf(ui)).toEqual([])
     expect(await ui.find({ type: 'Input' })).toBeUndefined()
     w.model = 'error'

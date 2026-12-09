@@ -638,6 +638,33 @@ export function pane($: Engine, surface: 'terminal' | 'desktop' | 'vscode' = 'te
   return $.ui.mount({ plugin: 'learn-notes', surface, component: 'Pane', requestId: 'learn-notes', props })
 }
 
+type Drawn = Awaited<ReturnType<typeof pane>>
+/**
+ * The moving mark the pane draws while work runs (a note written, an answer graded, a quiz made), read the same on
+ * every Claude Code the README names: a `Progress` (2.1.337 on), the Text a 2.1.326 to 2.1.336 kit hands the
+ * terminal for one (`<label> Running…`, its colour not carried over), or the plugin's own cyan Text where the
+ * element table has no `Progress` (2.1.289: `<label>…`). With a label, that mark only; undefined while none is drawn.
+ */
+export async function busyMark(ui: Drawn, label?: string): Promise<{ label: string; color: unknown; drawn: 'Progress' | 'kit' | 'Text' } | undefined> {
+  for (const one of await ui.findAll({ type: 'Progress' })) {
+    if (label === undefined || one.props.label === label) return { label: String(one.props.label), color: one.props.color, drawn: 'Progress' }
+  }
+  for (const one of await ui.findAll({ type: 'Text' })) {
+    const kit = /^(.+) Running…$/.exec(one.text)
+    const isKit = kit !== null && one.children.some(child => typeof child === 'object' && child !== null && (child as { props?: { dimColor?: unknown } }).props?.dimColor === true)
+    if (isKit && (label === undefined || kit[1] === label)) return { label: kit[1]!, color: one.props.color, drawn: 'kit' }
+    const own = /^(.+)…$/.exec(one.text)
+    if (own !== null && one.props.color === 'cyan' && (label === undefined || own[1] === label)) return { label: own[1]!, color: one.props.color, drawn: 'Text' }
+  }
+  return undefined
+}
+/** The pane shows the moving mark with this label, in cyan where the build carries the colour (busyMark). */
+export async function expectBusy(ui: Drawn, label: string) {
+  const mark = await busyMark(ui)
+  expect(mark?.label).toBe(label)
+  if (mark?.drawn !== 'kit') expect(mark?.color).toBe('cyan')
+}
+
 /**
  * Where the plugin asked the pane to scroll, in order. Nothing beneath answers $.ui.scroll in this kit and a
  * test's on('ui.scroll') is not asked either, so each request shows as the debug line saying why it did not move.
@@ -1003,7 +1030,9 @@ export async function thinkAsked($: Engine, on: On, kind: string, harness?: Reco
  * than one note, `01:00 · <요청>` with one, the quiz's or the concepts' progress in theirs.
  */
 export async function contextOf(ui: { find: (query: { key: string }) => Promise<{ text: string } | undefined> }): Promise<string | undefined> {
-  return (await ui.find({ key: 'context' }))?.text
+  // Before 2.1.295 a Button takes no child of its own, so p and n carry their glyph in the label (`◀ 이전`, `다음 ▶`):
+  // read as the same row, so these tests hold on every build the README names (pane114: the faces themselves).
+  return (await ui.find({ key: 'context' }))?.text.replace(/^◀ 이전 /, '◀ ').replace(/^(◀ \d+\/\d+) 다음 ▶/, '$1 ▶')
 }
 
 /** The pane's key line as it reads (1.14.0, the footer's last row on the terminal), or undefined where none is drawn. */

@@ -5,7 +5,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { EDIT_A, NOW, PANE_PROPS, ROUTE_EXAMPLE, ROUTE_HELLO, ROUTE_NOTE, cells, finish, keyLineOf, pane, rewrite, scrollsOf, start, turn, world } from './flowkit'
+import { EDIT_A, NOW, PANE_PROPS, ROUTE_EXAMPLE, ROUTE_HELLO, ROUTE_NOTE, cells, expectBusy, finish, keyLineOf, pane, rewrite, scrollsOf, start, turn, world } from './flowkit'
 
 const DAY = 86_400_000
 const WRITE_HELLO = { tool: 'Write', tool_use_id: 'h1', file_path: '/proj/src/hello.js', content: ROUTE_HELLO } as const
@@ -194,7 +194,7 @@ test('while an answer is written a moving mark stands in the field\'s place, and
   const ui = await pane($)
   await ui.press({ key: 'easier' })
   await w.clock.settle()
-  expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '답을 쓰는 중입니다', color: 'cyan' })
+  await expectBusy(ui, '답을 쓰는 중입니다')
   expect(await ui.find({ type: 'Input' })).toBeUndefined()
   expect((await ui.find({ type: 'Button', key: 'trace' }))?.props.dimColor).toBe(true)
   w.release()
