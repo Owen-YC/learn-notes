@@ -101,6 +101,8 @@ import {
   turn,
   withFiller,
   world,
+  contextOf,
+  keyLineOf,
 } from './flowkit'
 
 
@@ -1366,7 +1368,8 @@ describe('1.8.0: slipped concepts shown by name under a note, on /learn 기록 a
   const WHAT = '함수가 끝나면 바깥 변수도 사라진다고 봄'
   const RIGHT = '판정: 맞음\n피드백: 정확합니다.'
   const missed = (what = WHAT, type = '변수 범위') => `판정: 틀림\n피드백: 아닙니다.\n헷갈린 점: ${what}\n유형: ${type}`
-  const LINE = (name: string) => `지난번 헷갈린 개념 ${name} · 복습 퀴즈에서 다시 묻습니다`
+  /** The line as the pane says it (1.14.0: a colon after the label, `퀴즈에서` as every pane entry to the review says it). */
+  const LINE = (name: string) => `지난번 헷갈린 개념: ${name} · 퀴즈에서 다시 묻습니다`
   const diag = async ($: Engine) => (await learn($, '진단')).text ?? ''
   type Ui = Awaited<ReturnType<typeof pane>>
   const slipLine = (ui: Ui) => ui.find({ type: 'Text', text: /^지난번 헷갈린 개념/ })
@@ -1415,8 +1418,8 @@ describe('1.8.0: slipped concepts shown by name under a note, on /learn 기록 a
     await ui.press({ key: 'view-note' })
     const line = await ui.find({ type: 'Text', text: LINE('클로저') })
     expect(line?.props.wrap).toBe('wrap')
-    expect((await ui.find({ type: 'Text', text: /^지난번 헷갈린 개념$/ }))?.props.color).toBe('yellow')
-    expect((await ui.find({ type: 'Text', text: /^ ?클로저 · 복습 퀴즈에서 다시 묻습니다$/ }))?.props.dimColor).toBe(true)
+    expect((await ui.find({ type: 'Text', text: /^지난번 헷갈린 개념:$/ }))?.props.color).toBe('yellow')
+    expect((await ui.find({ type: 'Text', text: /^ ?클로저 · 퀴즈에서 다시 묻습니다$/ }))?.props.dimColor).toBe(true)
     // Under the concepts' two lines, and its words nowhere: the next try again would read its answer there.
     const drawn = JSON.stringify(await ui.drawn())
     expect(drawn.indexOf('새로 배운 개념')).toBeGreaterThan(-1)
@@ -1676,11 +1679,15 @@ describe('1.8.0: 생각해 보기 at the end of r\'s walk-through, answered in t
   const MIN = 60_000
   const THOUGHT = '`b`를 3으로 바꾸면 마지막에 `b`는 얼마일까요?'
   const TRACED = ['1. `const a = 1`: `a`는 1입니다.', '2. `const b = 2`: `b`는 2입니다.', '', `**생각해 보기:** ${THOUGHT}`].join('\n')
+  /**
+   * The dim line by where it is read (1.14.0: one sentence wherever a field is drawn, how the keys reach it the key
+   * line's; the mobile app's names /learn 질문, with no answer in its example).
+   */
   const HINT = {
-    focused: 'i(영문 상태): 질문 칸에 답 적기 · 넘어가도 됩니다',
-    keys: 'ctrl+x tab 뒤 i: 질문 칸에 답 적기 · 넘어가도 됩니다',
-    click: '질문 칸을 눌러 답을 적어 보세요 · 넘어가도 됩니다',
-    elsewhere: '답해 보려면 /learn 질문 뒤에 내 생각을 적습니다 (예: /learn 질문 0이 나와요) · 넘어가도 됩니다',
+    focused: '아래 칸에 내 생각을 적어 보세요 · 건너뛰어도 됩니다',
+    keys: '아래 칸에 내 생각을 적어 보세요 · 건너뛰어도 됩니다',
+    click: '아래 칸에 내 생각을 적어 보세요 · 건너뛰어도 됩니다',
+    elsewhere: '대화창에 /learn 질문 뒤에 내 생각을 적어 보세요 · 건너뛰어도 됩니다',
   }
   const OPEN = '답이나 궁금한 점 적고 Enter'
   const SHUT = '궁금한 것을 적고 Enter'
@@ -1722,16 +1729,14 @@ describe('1.8.0: 생각해 보기 at the end of r\'s walk-through, answered in t
     const block = (await ui.findAll({ type: 'Box' })).filter(one => one.text.includes('▶ 예시로 따라가기')).at(-1)!
     expect(block.text.endsWith(HINT.focused)).toBe(true)
     expect((await fieldOf(ui)).props).toMatchObject({ key: field.props.key, label: '질문', placeholder: OPEN, submitLabel: '묻기', value: '' })
-    // No move of the focus: i is still the way to the field, named `ask-<id>`.
+    // No move of the focus: i is still the way to the field, named `ask-<id>`, in the key line, saying where an
+    // answer goes while the line is open (1.14.0); the line itself names no key and no input mode.
     expect(focusesOf(w)).toEqual([])
-    expect(await ui.find({ type: 'Button', key: 'ask-type' })).toMatchObject({ props: { hotkey: 'i' } })
+    expect(await ui.find({ type: 'Button', key: 'ask-type' })).toMatchObject({ props: { hotkey: 'i', label: '답 칸으로' } })
+    expect(await keyLineOf(ui)).toMatch(/· Esc: 대화로 · 글자 키는 영문으로$/)
     expect(String(field.props.key)).toMatch(/^ask-/)
-    // The line names the input mode i needs itself: the pane's own line saying so is drawn above the note, and r's
-    // answer is scrolled to the top (revealInPane 'start'), so a long note has that line out of sight by now.
-    expect(HINT.focused).toContain('영문 상태')
-    const texts = (await ui.findAll({ type: 'Text' })).map(one => one.text)
-    expect(texts.indexOf('Esc: 대화로 돌아가기 · 글자 키는 영문 상태에서')).toBeLessThan(texts.indexOf('▶ 예시로 따라가기'))
-    expect(cells(HINT.focused)).toBeLessThanOrEqual(49)
+    expect(HINT.focused).not.toMatch(/영문|\bi\b|ctrl/)
+    expect(cells(HINT.focused)).toBeLessThanOrEqual(56)
     // Nothing graded or counted: the walk-through and its line ask nothing more of the model, the store holds no new key.
     expect(w.models).toHaveLength(2)
     // (faults aside: nothing in this kit answers the scroll to r's answer, kept as the pane's.)
@@ -3096,7 +3101,7 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     await ui.press({ key: 'note-drill' })
     expect(w.models).toHaveLength(1)
     expect(await ui.find({ type: 'Text', text: '✎ 연습입니다 · 파일은 바뀌지 않습니다' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: 'Enter: 확인 · 코드는 영문 상태에서 · Tab: 버튼으로 (1~4 보기)' })).toBeDefined()
+    expect(await keyLineOf(ui)).toBe('Tab: 버튼으로 · Esc: 대화로')
     expect(await ui.find({ type: 'Text', text: '3  export async function getUser(id) {' })).toBeDefined()
     expect((await ui.find({ type: 'Input', key: `drill-${id}` }))?.props).toMatchObject({ label: '4', value: LINE, autoFocus: true })
     expect(focusesOf(w).at(-1)).toBe(`drill-${id}`)
@@ -3292,7 +3297,7 @@ describe('1.9.0: 팀 규칙을 내 코드로 바꿔 보기, a team-rule practice
     await turn($, () => $.tool.call({ ...WRITE_API, tool_use_id: 'a2' }), 't2')
     await finish(w)
     const ui = await pane($)
-    expect(await ui.find({ type: 'Text', text: /^노트 3\/3/ })).toBeDefined()
+    expect(await contextOf(ui)).toMatch(/^◀ 3\/3 ▶ · /)
     expect(await ui.find({ type: 'Button', key: 'note-drill' })).toBeUndefined()
     expect(await ui.find({ type: 'Markdown', text: /직접 해 보기/ })).toBeUndefined()
     await ui.press({ key: 'share' })
@@ -4517,7 +4522,8 @@ describe('1.9.0: 생각해 보기 behind its switch: a guess checked by a call o
   /** The model's reply, and what is kept: its line put in code's own words (thinkCallKept). */
   const REPLY = `${WALK}\n\n**생각해 보기:** \`${CALL}\``
   const KEPT = `${WALK}\n\n${thinkCallLine(CALL)}`
-  const HINT = 'i(영문 상태): 질문 칸에 답 적기 · 넘어가도 됩니다'
+  /** The dim line under an open 생각해 보기 where a field is drawn (1.14.0). */
+  const HINT = '아래 칸에 내 생각을 적어 보세요 · 건너뛰어도 됩니다'
   const OPEN = '답이나 궁금한 점 적고 Enter'
   const SHUT = '궁금한 것을 적고 Enter'
   const SECTION = "## 바로 앞 '예시로 따라가기'의 답과, 그 끝에 학습자에게 던진 생각해 보기"
@@ -4740,7 +4746,7 @@ describe('1.9.0: 생각해 보기 behind its switch: a guess checked by a call o
     for (const isOn of [true, false]) {
       w.harness = { isThinkAsked: isOn }
       await start($)
-      expect(await helpOf()).toBe(`- 노트 아래: \`t\` 직접 해 보기(한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isOn ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문하기 · \`c\` 복사`)
+      expect(await helpOf()).toBe(`- 노트 아래: \`t\` 직접 해 보기(한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isOn ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문 칸으로 · \`c\` 복사`)
       const version = ((await learn($, '진단')).text ?? '').split('\n').find(line => line.startsWith('- 버전: '))!
       if (isOn === IS_THINK_ASKED) expect(version).not.toContain('생각해 보기')
       else expect(version).toContain(`시험 스위치: 생각해 보기 ${isOn ? '켬' : '끔'}`)

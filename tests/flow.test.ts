@@ -92,6 +92,8 @@ import {
   start,
   turn,
   world,
+  contextOf,
+  keyLineOf,
 } from './flowkit'
 
 
@@ -127,9 +129,11 @@ test('a turn that edits files becomes a written, saved note', async ($, on) => {
   expect(w.copied.at(-1)).not.toContain('src/new.ts (+1 −0)')
 
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /노트 1\/1/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /파일 2개 · \+2 −1/ })).toBeDefined()
+  // 1.14.0: the request names the note under the tabs; how many files and lines lead the 바뀐 코드 view.
+  expect(await contextOf(ui)).toBe('01:00 · b를 상수로 바꾸고 새 파일도 만들어줘')
   expect(await ui.find({ type: 'Text', text: /작업 중/ })).toBeUndefined()
+  await ui.press({ key: 'view-split' })
+  expect(await ui.find({ type: 'Text', text: '파일 2개 · +2 −1' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -137,14 +141,21 @@ test('edits show live in the pane while the turn runs', async ($, on) => {
   world(on)
   await $.turn.start({ text: '고쳐줘', turnId: 't1' })
   await $.tool.call(EDIT_A)
+  // 1.14.0: one line, cyan ● for Claude at work, its useful end never cut; docked the files under it, dim.
   const docked = await pane($)
-  expect(await docked.find({ type: 'Text', text: /● 작업 중: 파일 1개 · 턴이 끝나면 노트를 씁니다/ })).toBeDefined()
-  expect(await docked.find({ type: 'Text', text: /src\/a\.ts \+1 −1/ })).toBeDefined()
+  expect(await docked.find({ type: 'Box', key: 'live', text: '● 작업 중 · 파일 1개 · 끝나면 노트를 씁니다' })).toBeDefined()
+  expect((await docked.find({ type: 'Text', text: /^●$/ }))?.props.color).toBe('cyan')
+  expect(await docked.find({ type: 'Text', text: /^\s*src\/a\.ts \+1 −1$/ })).toBeDefined()
   await docked.unmount()
 
+  // Inline the file's name, where the whole line fits; a narrow pane says how many instead.
   const inline = await pane($, 'terminal', { ...PANE_PROPS, placement: 'inline' })
-  expect(await inline.find({ type: 'Text', text: /● 작업 중: 파일 1개 \(a\.ts\)/ })).toBeDefined()
+  expect(await inline.find({ type: 'Box', key: 'live', text: '● 작업 중 · a.ts · 끝나면 노트를 씁니다' })).toBeDefined()
+  expect(await inline.find({ type: 'Text', text: /src\/a\.ts \+1 −1/ })).toBeUndefined()
   await inline.unmount()
+  const narrow = await pane($, 'terminal', { ...PANE_PROPS, placement: 'inline', bodyColumns: 30 })
+  expect(await narrow.find({ type: 'Box', key: 'live', text: '● 작업 중 · 파일 1개 · 끝나면 노트를 씁니다' })).toBeDefined()
+  await narrow.unmount()
 })
 
 test('a turn with no edits leaves no note', async ($, on) => {
@@ -236,10 +247,15 @@ test('with autoNote off no model is called, the diff is saved and w writes the n
   expect((await learn($, 'last')).text).toContain('자동 노트가 꺼져 있습니다')
 
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: '자동 노트가 꺼져 있습니다. w로 노트를 쓰거나 2로 전/후 코드를 보세요.' })).toBeDefined()
-  // A note still to write keeps w at the top, at full strength.
-  expect((await ui.findAll({ type: 'Button' })).map(one => one.key).slice(0, 3)).toEqual(['prev', 'next', 'write'])
-  expect((await ui.find({ type: 'Button', key: 'write', text: '노트 쓰기' }))?.props.dimColor).toBe(false)
+  // 1.14.0: what happened, and that the code is there to read meanwhile; no key named in the line.
+  expect(await ui.find({ type: 'Text', text: '자동 노트가 꺼져 있습니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '바뀐 코드 탭은 지금 볼 수 있습니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /w로|2로/ })).toBeUndefined()
+  // A note still to write has w once, the footer's one primary, at full strength (no p or n with one note).
+  expect((await ui.findAll({ type: 'Button' })).map(one => one.key)).toEqual(['view-split', 'view-concepts', 'view-quiz', 'write'])
+  expect((await ui.find({ type: 'Button', key: 'write', text: '노트 쓰기' }))?.props).toMatchObject({ variant: 'primary', plain: true })
+  expect((await ui.find({ type: 'Button', key: 'write' }))?.props.dimColor).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'write' }))?.props.autoFocus).toBeUndefined()
   await ui.press({ key: 'write' })
   await w.clock.settle()
   expect(w.models).toHaveLength(1)
@@ -305,7 +321,8 @@ test('shell commands that change files are collected, and their unlisted files c
   expect(w.models[0]).toContain('### src/style.css (수정, +1 −1)')
   expect(w.models[0]).toContain('그 밖에 파일 3개')
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /파일 4개/ })).toBeDefined()
+  await ui.press({ key: 'view-split' })
+  expect(await ui.find({ type: 'Text', text: /^파일 4개 · / })).toBeDefined()
   await ui.unmount()
 })
 
@@ -366,20 +383,23 @@ test('the pane walks note → before/after → concepts on keys 1 to 4, the chan
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await pane($, surface)
-    expect(await ui.find({ type: 'Text', text: /노트 1\/1/ })).toBeDefined()
+    expect(await contextOf(ui)).toBe('01:00 · b를 상수로 바꾸고 새 파일도 만들어줘')
     expect(await ui.find({ type: 'Markdown', text: /let을 const로/ })).toBeDefined()
-    // Each view on its number, the one on show bold and underlined with its number; no v any more.
-    const at = await ui.find({ type: 'Text', text: '1: 노트' })
-    expect(at?.props).toMatchObject({ bold: true, underline: true })
-    expect((await ui.find({ type: 'Button', key: 'view-split', text: '전/후' }))?.props.hotkey).toBe('2')
-    expect((await ui.find({ type: 'Button', key: 'view-concepts', text: '개념 모음' }))?.props.hotkey).toBe('3')
+    // Each view on its number; the one on show `▸ 이름`, bold in the accent colour and no Button (1.14.0: never
+    // inverse or underlined, which would read as a second focus ring); no v any more.
+    const at = await ui.find({ type: 'Text', text: '▸ 노트' })
+    expect(at?.props).toMatchObject({ bold: true, color: 'claude' })
+    expect(at?.props.underline).toBeUndefined()
+    expect(await ui.find({ type: 'Button', key: 'view-note' })).toBeUndefined()
+    expect((await ui.find({ type: 'Button', key: 'view-split', text: '바뀐 코드' }))?.props.hotkey).toBe('2')
+    expect((await ui.find({ type: 'Button', key: 'view-concepts', text: '개념' }))?.props.hotkey).toBe('3')
     expect((await ui.find({ type: 'Button', key: 'view-quiz', text: '퀴즈' }))?.props.hotkey).toBe('4')
     expect((await ui.findAll({ type: 'Button' })).filter(one => one.props.hotkey === 'v')).toEqual([])
     expect(await ui.find({ type: 'Button', key: 'view' })).toBeUndefined()
     expect(await ui.find({ type: 'Button', text: 'diff' })).toBeUndefined()
 
     await ui.press({ key: 'view-split' })
-    expect(await ui.find({ type: 'Text', text: '2: 전/후' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '▸ 바뀐 코드' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /바뀐 줄은 −·\+로, 그 줄에서 바뀐 낱말은 굵게/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /− 전 · 1~2행/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\+ 후 · 1~2행/ })).toBeDefined()
@@ -419,28 +439,64 @@ test('the pane walks note → before/after → concepts on keys 1 to 4, the chan
   }
 })
 
-test('an unfocused terminal pane says how to reach its keys; a focused one how to give them back', async ($, on) => {
+test('the key line (1.14.0): how the keys reach the pane, then Tab and Esc in a field, i to the field from a Button; one line, the terminal alone', async ($, on) => {
   const w = world(on)
+  // Beneath the plugin, a ring move lands (nothing in this kit answers $.ui.focus otherwise).
+  let isLanding = false
+  on('ui.focus', (_$, e, next) => (isLanding ? {} : next(e)))
   await turn($, () => $.tool.call(EDIT_A))
   await finish(w)
   const ui = await pane($, 'terminal', { ...PANE_PROPS, isFocused: false })
-  // A Korean input mode sends ㅂ for q: the English one is named, and wrapped, since a narrow pane would cut it off.
-  const hint = await ui.find({ type: 'Text', text: 'ctrl+x tab: 패널 고르기 · 숫자 키는 한/영 상관없이, 글자 키는 영문 상태에서' })
-  expect(hint?.props.wrap).toBe('wrap')
-  expect(await ui.find({ type: 'Text', text: /Esc: 대화로 돌아가기/ })).toBeUndefined()
+  // A Korean input mode sends ㅂ for q: the English one is named next to letter keys, and wrapped, as a narrow pane cuts.
+  expect(await keyLineOf(ui)).toBe('ctrl+x tab: 패널로 이동 · 글자 키는 영문으로')
+  expect((await ui.find({ type: 'Text', text: 'ctrl+x tab: 패널로 이동 · 글자 키는 영문으로' }))?.props).toMatchObject({ wrap: 'wrap', dimColor: true })
+  // Said once: the old lines above the note, and under the field, are gone.
+  expect(await ui.find({ type: 'Text', text: /영문 상태에서|패널 고르기|Tab: 버튼으로 \(/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'ask-type' })).toBeUndefined()
   await ui.unmount()
 
+  // The pane holding the keys, the ring on nothing yet: i is a real Button to the question field, Esc back.
   const focused = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
-  // The letter keys still need the English input mode while the pane holds them.
-  const back = await focused.find({ type: 'Text', text: 'Esc: 대화로 돌아가기 · 글자 키는 영문 상태에서' })
-  expect(back?.props.dimColor).toBe(true)
+  expect(await keyLineOf(focused)).toMatch(/· Esc: 대화로 · 글자 키는 영문으로$/)
+  const i = await focused.find({ type: 'Button', key: 'ask-type' })
+  expect(i?.props).toMatchObject({ hotkey: 'i', label: '질문 칸으로', plain: true })
   expect(await focused.find({ type: 'Text', text: /ctrl\+x tab/ })).toBeUndefined()
+  const field = (await focused.find({ type: 'Input' }))!.key!
+  // Footer order: the field first, its row of keys right under it, the key line last.
+  const keys = (await focused.findAll({ type: 'Button' })).map(one => one.key)
+  expect(keys.slice(-3)).toEqual(['easier', 'trace', 'ask-type'])
   await focused.unmount()
 
-  // A desktop has neither: its pane is clicked.
-  const desktop = await pane($, 'desktop', { ...PANE_PROPS, isFocused: false })
-  expect(await desktop.find({ type: 'Text', text: /ctrl\+x tab|Esc: 대화로/ })).toBeUndefined()
-  await desktop.unmount()
+  // The ring landing in the field (a person's Tab, i): Tab back to the buttons and Esc; i is not drawn, as it would be typed.
+  isLanding = true
+  const moved = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
+  await $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element: field, origin: { kind: 'person' } })
+  expect(await keyLineOf(moved)).toBe('Tab: 버튼으로 · Esc: 대화로')
+  expect(await moved.find({ type: 'Button', key: 'ask-type' })).toBeUndefined()
+  // Back on a Button: i again.
+  await $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element: 'easier', origin: { kind: 'person' } })
+  expect(await moved.find({ type: 'Button', key: 'ask-type' })).toBeDefined()
+  // A key not drawn (gone, or never known) counts as a field, where letters are typed and none is pressed.
+  await $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element: 'gone-somewhere', origin: { kind: 'person' } })
+  expect(await keyLineOf(moved)).toBe('Tab: 버튼으로 · Esc: 대화로')
+  await moved.unmount()
+
+  // A view with no field, the pane taking the keys afresh (where the ring was is forgotten once they go back): Esc
+  // alone, next to letter keys.
+  const concepts = await pane($, 'terminal', { ...PANE_PROPS, isFocused: false })
+  await concepts.press({ key: 'view-concepts' })
+  await concepts.redraw({ ...PANE_PROPS, isFocused: true })
+  expect(await keyLineOf(concepts)).toBe('Esc: 대화로 돌아가기 · 글자 키는 영문으로')
+  await concepts.unmount()
+
+  // A desktop has none: its pane is clicked.
+  for (const isFocused of [false, true]) {
+    const desktop = await pane($, 'desktop', { ...PANE_PROPS, isFocused })
+    expect(await desktop.find({ key: 'key-line' })).toBeUndefined()
+    expect(await desktop.find({ type: 'Text', text: /ctrl\+x tab|Esc: 대화로/ })).toBeUndefined()
+    expect(await desktop.find({ type: 'Button', key: 'ask-type' })).toBeUndefined()
+    await desktop.unmount()
+  }
 })
 
 test('prev and next walk between notes, and the newest is followed', async ($, on) => {
@@ -448,22 +504,26 @@ test('prev and next walk between notes, and the newest is followed', async ($, o
   await turn($, () => $.tool.call(EDIT_A), 't1', '요청 t1')
   await finish(w)
 
+  // 1.14.0: one note has nowhere to go, so no p or n is drawn; the row names the note by its request.
   const ui = await pane($)
-  await ui.press({ key: 'prev' })
-  expect(await ui.find({ type: 'Text', text: /노트 1\/1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'prev' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'next' })).toBeUndefined()
+  expect(await contextOf(ui)).toBe('01:00 · 요청 t1')
 
   await turn($, () => $.tool.call({ ...EDIT_A, tool_use_id: 'u2' }), 't2', '요청 t2')
   await finish(w)
   await ui.redraw()
-  expect(await ui.find({ type: 'Text', text: /노트 2\/2/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('◀ 2/2 ▶ · 01:00 · 요청 t2')
+  // Named for a screen reader by what they do, the arrow their face.
+  expect((await ui.find({ type: 'Button', key: 'prev' }))?.props).toMatchObject({ hotkey: 'p', label: '이전 노트' })
+  expect((await ui.find({ type: 'Button', key: 'next' }))?.props).toMatchObject({ hotkey: 'n', label: '다음 노트' })
 
   await ui.press({ key: 'prev' })
-  expect(await ui.find({ type: 'Text', text: /노트 1\/2/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /요청 t1/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('◀ 1/2 ▶ · 01:00 · 요청 t1')
   await ui.press({ key: 'prev' })
-  expect(await ui.find({ type: 'Text', text: /노트 1\/2/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('◀ 1/2 ▶ · 01:00 · 요청 t1')
   await ui.press({ key: 'next' })
-  expect(await ui.find({ type: 'Text', text: /노트 2\/2/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('◀ 2/2 ▶ · 01:00 · 요청 t2')
   await ui.unmount()
 })
 
@@ -594,10 +654,10 @@ test('a new session loads the stored notes into the pane', async ($, on) => {
   await start($)
 
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /노트 2\/2 · 지난 세션 · /})).toBeDefined()
+  expect(await contextOf(ui)).toMatch(/^◀ 2\/2 ▶ · 지난 세션 \d\d:\d\d · 요청 cut$/)
   expect(await ui.find({ type: 'Text', text: /세션이 끝나 노트를 다 쓰지 못했습니다/ })).toBeDefined()
   await ui.press({ key: 'prev' })
-  expect(await ui.find({ type: 'Text', text: /지난 세션 · 10-0[12] / })).toBeDefined()
+  expect(await contextOf(ui)).toMatch(/^◀ 1\/2 ▶ · 지난 세션 10-0[12] \d\d:\d\d · 요청 old$/)
   expect(await ui.find({ type: 'Markdown', text: /let을 const로/ })).toBeDefined()
   await ui.unmount()
 
@@ -673,8 +733,8 @@ test('concepts add up across notes, reach the model and the pane, and land in co
   expect(await ui.find({ type: 'Text', text: /새로 배운 개념 복합 할당$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /다시 만난 개념 for\.\.\.of 반복문 ×2$/ })).toBeDefined()
   await ui.press({ key: 'view-concepts' })
-  // One head line: how many, the week's new ones, the run of days (the quiz's answers once there are any).
-  expect(await ui.find({ type: 'Text', text: '배운 개념 3개 · 최근 7일 새로 3 · 연속 1일째' })).toBeDefined()
+  // One context row under the tabs (1.14.0): how many, the week's new ones, the run of days (the quiz's answers once there are any).
+  expect(await contextOf(ui)).toBe('배운 개념 3개 · 최근 7일 새로 3개 · 1일째 연속')
   expect(await ui.find({ type: 'Text', text: /for\.\.\.of 반복문 ×2/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /요청:/ })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'prev' })).toBeUndefined()
@@ -721,7 +781,9 @@ test('concepts from earlier sessions show even before this project has a note', 
   world(on, 'ok', null, true, store)
   await start($)
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /지금까지 배운 개념 1개가 있습니다/ })).toBeDefined()
+  // 1.14.0: the row under the tabs says this folder has none yet; the welcome ends on what is here from before.
+  expect(await contextOf(ui)).toBe('이 폴더의 노트는 아직 없습니다')
+  expect(await ui.find({ type: 'Text', text: '전에 배운 개념 1개' })).toBeDefined()
   await ui.unmount()
   expect((await learn($, 'concepts')).text).toContain('**for...of 반복문** ×4')
   // One record (1.6.0): stats and concepts say the same.
@@ -763,8 +825,7 @@ test('a concept leads to the notes that taught it', async ($, on) => {
   const links = await ui.findAll({ type: 'Button', text: /a\.ts|b\.ts/ })
   expect(links.map(link => link.text)).toEqual(['09:00 a.ts', '09:00 b.ts', '09:00 b.ts'].map(t => expect.stringContaining(t.slice(-4))))
   await ui.press({ key: links[0]!.key! })
-  expect(await ui.find({ type: 'Text', text: /노트 1\/2/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /요청: 첫 요청/ })).toBeDefined()
+  expect(await contextOf(ui)).toMatch(/^◀ 1\/2 ▶ · .* · 첫 요청$/)
   await ui.unmount()
 })
 
@@ -835,7 +896,7 @@ test('concepts named like object built-ins are ordinary concepts', async ($, on)
   expect(w.files.get('/home/u/.claude/learning-notes/concepts.md')).toContain('| constructor | 1 |')
   const ui = await pane($)
   await ui.press({ key: 'view-concepts' })
-  expect(await ui.find({ type: 'Text', text: /^배운 개념 3개 · 최근 7일 새로 3 · 연속 1일째$/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('배운 개념 3개 · 최근 7일 새로 3개 · 1일째 연속')
   await ui.unmount()
 })
 
@@ -852,8 +913,7 @@ test('moving to another project swaps the pane and keeps each note under its own
   expect(history['/proj']!.notes.map(n => n.prompt)).toEqual(['proj 요청'])
   expect(history['/other']!.notes.map(n => n.prompt)).toEqual(['other 요청'])
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /노트 1\/1/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /요청: other 요청/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('01:00 · other 요청')
   await ui.unmount()
 })
 
@@ -882,12 +942,16 @@ test('a concept met once and not since comes back for review, and the reminder s
   await finish(w)
   const ui = await pane($)
   await ui.press({ key: 'view-concepts' })
-  expect(await ui.find({ type: 'Text', text: /최근 7일 새로 1 · 연속 1일째/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /복습할 개념 1개 · 틀린 것 먼저, 잊을 때쯤 다시 나옵니다 · q로 복습/ })).toBeDefined()
-  // q starts today's review from here too, as the reminder says; 1 goes back to the note.
-  expect((await ui.find({ type: 'Button', key: 'review', text: '복습 1개' }))?.props.hotkey).toBe('q')
+  expect(await contextOf(ui)).toMatch(/최근 7일 새로 1개 · 1일째 연속$/)
+  // 1.14.0: today's review by name, bold by its yellow mark; the key is the chip by the tabs, never named in prose.
+  expect(await ui.find({ type: 'Text', text: '● 오늘 복습할 개념 1개' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^오늘 복습할 개념 1개$/ })).toMatchObject({ props: { bold: true } })
+  expect(await ui.find({ type: 'Text', text: '클로저' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /q로 복습|틀린 것 먼저/ })).toBeUndefined()
+  // q starts today's review from here too, the one q on screen; 1 goes back to the note.
+  expect((await ui.find({ type: 'Button', key: 'review', text: '복습 1' }))?.props.hotkey).toBe('q')
+  expect(await ui.findAll({ type: 'Button', key: 'review' })).toHaveLength(1)
   expect((await ui.find({ type: 'Button', key: 'view-note', text: '노트' }))?.props.hotkey).toBe('1')
-  expect(await ui.find({ type: 'Text', text: /클로저 · 31일 지남/ })).toBeDefined()
   // Learned just now and never quizzed: due tomorrow, said as never recalled yet.
   expect(await ui.find({ type: 'Text', text: /for\.\.\.of 반복문 ×1 · 아직 떠올려 본 적 없음 · 최근 오늘$/ })).toBeDefined()
   await ui.unmount()
@@ -926,7 +990,7 @@ test('/learn find looks through every project, and puts this project\'s newest h
   expect(byFile.text).toContain("'a.ts' 노트 1개")
   expect(byFile.text).toContain('패널에서 골라 두었습니다')
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /노트 1\/2/ })).toBeDefined()
+  expect(await contextOf(ui)).toMatch(/^◀ 1\/2 ▶ · .* · 첫 요청$/)
   await ui.unmount()
 
   expect((await learn($, 'find 없는말')).text).toContain("'없는말'에 맞는 노트가 없습니다")
@@ -1014,7 +1078,8 @@ test('/learn help lists every subcommand, and an unknown one shows it', async ($
   // The quiz's a as the pane has it since 1.7.0 (D4): no answer before one try where a field is drawn, and a then grades
   // the try as first judged; o and x only for an answer seen before any grade, never a seen first and graded by hand.
   const quizLine = lines.find(line => line.startsWith('- 퀴즈(`4`): ')) ?? ''
-  expect(quizLine).toContain('`i` 답 적기 · `a` 정답(한 번 적은 뒤 · 첫 판정대로 매김)')
+  // 1.14.0: i and f as the pane names them now.
+  expect(quizLine).toContain('`i` 답 칸으로 · `a` 정답(한 번 적은 뒤 · 첫 판정대로 매김) · `f` 맞음/틀림으로 바꾸기 ·')
   expect(quizLine).not.toMatch(/`a` 정답 ·/)
   expect(quizLine).toMatch(/ · 정답을 채점 전에 봤으면\(입력칸이 없는 화면 · 채점 실패 · `\/learn 퀴즈 정답`\) `o`·`x`로 채점$/)
   // The journal's list of days (날짜, days) by the word its reply names, 목록, as 1.6.1's help had it.
@@ -1034,8 +1099,10 @@ test('/learn help lists every subcommand, and an unknown one shows it', async ($
   expect(help.text).toContain('`r` 예시로 따라가기')
   // The quiz's n back to the note of a concept answered wrong (1.6.0).
   expect(help.text).toContain('`n` 틀린 개념을 배운 노트')
-  // The views on their numbers (1.6.0): v is gone, q starts today's review.
-  expect(help.text).toContain('`1` 노트 · `2` 전/후 · `3` 개념 모음 · `4` 퀴즈 · `q` 오늘 복습 바로 시작')
+  // The views on their numbers (1.6.0): v is gone, q starts today's review; named as the pane's tabs are (1.14.0).
+  expect(help.text).toContain('`1` 노트 · `2` 바뀐 코드 · `3` 개념 · `4` 퀴즈 · `q` 오늘 복습 바로 시작')
+  expect(help.text).toContain('· `i` 질문 칸으로 · `c` 복사')
+  expect(help.text).not.toMatch(/전\/후|개념 모음|질문하기|채점 바꾸기|답 적기/)
   expect(help.text).not.toContain('`v`')
   expect(help.text).not.toContain('diff')
   expect((await learn($, 'what')).text).toContain('모르는 하위 명령입니다')
@@ -1408,10 +1475,13 @@ test('/learn quiz asks about concepts due for review; 정답 shows the answers a
   expect((await learn($, 'quiz 맞음 1')).text).toBe('이미 맞음으로 적혀 있습니다.')
 
   // No note in this project: the pane still opens the concepts on 3, the views keeping their numbers.
+  // 1.14.0: one line on what is here, no line restating the tabs; 바뀐 코드 dim with no digit until a note exists.
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /지금까지 배운 개념 1개가 있습니다 · 3으로 보기 · 4로 퀴즈/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '1: 노트' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '전에 배운 개념 1개' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /3으로 보기|4로 퀴즈/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: '▸ 노트' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'view-split' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: '바뀐 코드' }))?.props.dimColor).toBe(true)
   expect((await ui.find({ type: 'Button', key: 'view-concepts' }))?.props.hotkey).toBe('3')
   expect((await ui.find({ type: 'Button', key: 'view-quiz' }))?.props.hotkey).toBe('4')
   await ui.press({ key: 'view-concepts' })
@@ -1419,7 +1489,8 @@ test('/learn quiz asks about concepts due for review; 정답 shows the answers a
   // Dates without times, so a 56-column pane keeps the review: quizzed today.
   expect(await ui.find({ type: 'Text', text: /클로저 ×1 · 다음 복습 .* · 퀴즈 오늘$/ })).toBeDefined()
   await ui.press({ key: 'view-note' })
-  expect(await ui.find({ type: 'Text', text: /아직 학습 노트가 없습니다/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('이 폴더의 노트는 아직 없습니다')
+  expect(await ui.find({ type: 'Text', text: 'Claude에게 파일을 만들거나 고쳐 달라고 해 보세요.' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -1452,7 +1523,8 @@ test('/learn quiz 틀림 puts the missed concept first in the next quiz, and see
   expect((await learn($, 'concepts')).text).toContain(`복습할 개념 1개: ${second} (퀴즈 틀림 오늘)`)
   const ui = await pane($)
   await ui.press({ key: 'view-concepts' })
-  expect(await ui.find({ type: 'Text', text: new RegExp(`${second} · 퀴즈 틀림`) })).toBeDefined()
+  // 1.14.0: the review's names on one line, the missed one first; its day is /learn 기록's.
+  expect(await ui.find({ type: 'Text', text: second })).toMatchObject({ props: { dimColor: true } })
   await ui.unmount()
 
   await w.clock.advance(60_000)
@@ -1500,7 +1572,7 @@ test('the pane quiz: q opens it, s asks, a shows one answer, o and x grade it, a
   const w = world(on, 'ok', null, true, store)
   await start($)
   const terminal = await pane($)
-  expect(await terminal.find({ type: 'Text', text: /4로 퀴즈/ })).toBeDefined()
+  expect(await terminal.find({ type: 'Text', text: '전에 배운 개념 3개' })).toBeDefined()
   await terminal.press({ key: 'view-quiz' })
   expect(await terminal.find({ type: 'Button', text: '퀴즈 시작' })).toBeDefined()
   // Before any question: what s does, to recall first, and "모르겠어요" for not knowing; no h or a, which have nothing to show yet.
@@ -1524,7 +1596,7 @@ test('the pane quiz: q opens it, s asks, a shows one answer, o and x grade it, a
   const ui = await $.ui.mount({ plugin: 'learn-notes', surface: 'mobile', component: 'Pane', requestId: 'learn-notes', props: PANE_PROPS })
   // The concept of each question: the one listed in that place in the prompt the model got.
   const [first, second] = [1, 2].map(n => new RegExp(`\\n${n}\\. (.+?) —`).exec(w.models[0]!)![1]!) as [string, string]
-  expect(await ui.find({ type: 'Text', text: /3문제 중 0개 채점/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('복습 퀴즈 · 0/3 채점  ○ ○ ○')
   expect(await ui.find({ type: 'Markdown', text: '문제 하나' })).toBeDefined()
   expect(await ui.find({ type: 'Markdown', text: '답 하나' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'quiz-right' })).toBeUndefined()
@@ -1559,7 +1631,7 @@ test('the pane quiz: q opens it, s asks, a shows one answer, o and x grade it, a
   await ui.press({ key: 'quiz-new' })
   await w.clock.settle()
   expect(w.models[1]).toContain(`1. ${first} —`)
-  expect(await ui.find({ type: 'Text', text: /3문제 중 0개 채점/ })).toBeDefined()
+  expect(await contextOf(ui)).toBe('복습 퀴즈 · 0/3 채점  ○ ○ ○')
   await ui.unmount()
 })
 
@@ -1633,7 +1705,7 @@ test('a quiz from /learn quiz is in the pane: 맞음 grades the rest, 틀림 tur
   // The next session's pane has it too.
   await start($)
   const again = await pane($)
-  expect(await again.find({ type: 'Text', text: /3문제 중 3개 채점/ })).toBeDefined()
+  expect(await contextOf(again)).toMatch(/^복습 퀴즈 · 3\/3 채점  [✓✗] [✓✗] [✓✗]$/)
   await again.unmount()
 })
 
@@ -1652,8 +1724,8 @@ test('the day\'s notes and answers make the run of days, shown in the concepts v
   await w.clock.settle()
   expect((store.get('activity') as Record<string, unknown>)['2026-10-03']).toEqual({ notes: 1, right: 0, wrong: 0 })
   await ui.press({ key: 'view-concepts' })
-  // In the concepts view's one head line: the run of days and the week's quiz answers (a day with none, no quiz part).
-  expect(await ui.find({ type: 'Text', text: /^배운 개념 3개 · 최근 7일 새로 \d · 연속 1일째 · 퀴즈 1\/1$/ })).toBeDefined()
+  // In the concepts view's context row: the run of days and the week's quiz answers (a day with none, no quiz part).
+  expect(await contextOf(ui)).toMatch(/^배운 개념 3개 · 최근 7일 새로 \d개 · 1일째 연속 · 퀴즈 1\/1$/)
   await ui.unmount()
   const stats = (await learn($, 'stats')).text
   expect(stats).toContain('학습 기록 · 연속 1일째 (가장 길게 2일)')
@@ -2137,10 +2209,14 @@ test('a question typed under a note is answered there and kept with it, and a fo
   await turn($, () => $.tool.call(EDIT_A), 't1', 'b를 상수로 바꿔줘')
   await finish(w)
   const ui = await pane($)
-  expect(await ui.find({ type: 'Button', key: 'ask-type', text: '질문하기' })).toBeDefined()
+  // i to the field is the key line's (1.14.0), drawn while the ring is off the field.
+  expect(await ui.find({ type: 'Button', key: 'ask-type', text: '질문 칸으로' })).toBeDefined()
   const key = String((await ui.find({ type: 'Input' }))!.props.key)
   await ui.input({ key, text: '  ' })
   expect(await ui.find({ type: 'Text', text: '물어볼 것을 적은 뒤 Enter를 누르세요.' })).toBeDefined()
+  // Right over the field it is about, in the footer.
+  const footer = (await ui.findAll({})).map(one => one.key ?? '')
+  expect(footer.indexOf(`ask-error-${key.slice('ask-'.length)}`)).toBeLessThan(footer.indexOf(key))
 
   w.answer = '`const`는 다시 대입할 수 없습니다.'
   await ui.input({ key, text: '왜 const야?' })
@@ -2188,7 +2264,7 @@ test('the pane goes down to each answer under the note on show, or to why there 
   }
   const shown = async (to: { key: string }) => (await ui.find({ type: 'Box', key: to.key }))?.text ?? ''
 
-  // Nothing typed: the red line under the field.
+  // Nothing typed: the red line over the field.
   const blank = await ask('  ')
   expect(blank).toMatchObject({ block: 'nearest', site: 'learn-notes' })
   expect(await shown(blank)).toContain('물어볼 것을 적은 뒤 Enter를 누르세요.')
@@ -2204,7 +2280,7 @@ test('the pane goes down to each answer under the note on show, or to why there 
     expect(scrollsOf(w)).toHaveLength(i + 2)
   }
 
-  // An answer that did not come back: the red reason under the field, scrolled to where it shows.
+  // An answer that did not come back: the red reason over the field, scrolled to where it shows.
   w.model = 'error'
   const failed = await ask('다섯째 질문')
   expect(failed).toMatchObject({ block: 'nearest', site: 'learn-notes' })
@@ -2640,10 +2716,10 @@ describe('1.6.0: secrets masked, secret and generated files left out', () => {
     expect(w.copied.at(-1)).toContain('노트에서 뺀 파일: .env (비밀값이 들 수 있는 파일)')
     expect(w.copied.at(-1)).not.toContain('abc123secret')
     const ui = await pane($)
-    // On a line of its own under the header, which a narrow pane cuts at its end.
-    expect(await ui.find({ type: 'Text', text: /파일 1개 · \+1 −1$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '노트에서 뺀 파일 1개' })).toBeDefined()
+    // 1.14.0: at the note's end, dim; the 바뀐 코드 view says it with the files and lines, and names the file.
+    expect(await ui.find({ type: 'Text', text: '노트에서 뺀 파일 1개' })).toMatchObject({ props: { dimColor: true } })
     await ui.press({ key: 'view-split' })
+    expect(await ui.find({ type: 'Text', text: '파일 1개 · +1 −1 · 노트에서 뺀 파일 1개' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /노트에서 뺀 파일: \.env \(비밀값이 들 수 있는 파일\)/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /abc123secret/ })).toBeUndefined()
     await ui.unmount()
@@ -2813,7 +2889,7 @@ describe('1.6.0: secrets masked, secret and generated files left out', () => {
     expect(last).toContain('(자동 노트가 꺼져 있습니다)')
     expect(last).not.toContain('뺀 파일')
     const ui = await pane($)
-    expect(await ui.find({ type: 'Text', text: /노트 1\/1/ })).toBeDefined()
+    expect(await contextOf(ui)).toMatch(/^지난 세션 \d\d:\d\d · 요청$/)
     expect(await ui.find({ type: 'Text', text: /뺀 파일/ })).toBeUndefined()
     await ui.unmount()
   })
@@ -3017,7 +3093,9 @@ describe('1.6.0: cost guardrails', () => {
     expect(w.journal()[0]!.text).toContain('_띄어쓰기·줄바꿈만 바뀌어 노트 없이 전후 코드만 남겼다._')
     expect((await learn($, 'last')).text).toBe('이 노트는 아직 복사할 글이 없습니다 · 띄어쓰기·줄바꿈만 바뀌어 노트를 쓰지 않았습니다 · 패널에서 w로 쓰기')
     const ui = await pane($)
-    expect(await ui.find({ type: 'Text', text: /띄어쓰기·줄바꿈만 바뀌어 노트를 쓰지 않았습니다 · w로 쓰기/ })).toBeDefined()
+    // 1.14.0: what happened, and w's own label for it in the footer.
+    expect(await ui.find({ type: 'Text', text: '띄어쓰기·줄바꿈만 바뀌었습니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'write', text: '그래도 쓰기' })).toBeDefined()
     await ui.press({ key: 'write' })
     await w.clock.settle()
     expect(w.models).toHaveLength(1)
@@ -3051,7 +3129,8 @@ describe('1.6.0: cost guardrails', () => {
     expect(stored.map(note => [note.status, note.skip])).toEqual([['ready', undefined], ['off', 'limit'], ['off', 'limit']])
     expect(w.journal().at(-1)!.text).toContain('_하루 자동 노트 한도에 닿아 노트 없이 전후 코드만 남겼다._')
     const ui = await pane($)
-    expect(await ui.find({ type: 'Text', text: /오늘 자동 노트 한도\(1개\)에 닿았습니다 · w를 누르면 씁니다/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '오늘 자동 노트 한도(1개)에 닿았습니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'write', text: '노트 쓰기' })).toBeDefined()
     await ui.press({ key: 'prev' })
     expect(await ui.find({ type: 'Text', text: /한도/ })).toBeDefined()
     // What the learner presses is never held back.
@@ -3065,8 +3144,8 @@ describe('1.6.0: cost guardrails', () => {
     await $.turn.start({ text: '또 고쳐줘', turnId: 't4' })
     await $.tool.call(EDIT_A)
     const live = await pane($)
-    expect(await live.find({ type: 'Text', text: /● 작업 중: 파일 1개/ })).toBeDefined()
-    expect(await live.find({ type: 'Text', text: /턴이 끝나면 노트를 씁니다/ })).toBeUndefined()
+    expect(await live.find({ type: 'Box', key: 'live', text: '● 작업 중 · 파일 1개' })).toBeDefined()
+    expect(await live.find({ type: 'Text', text: /노트를 씁니다/ })).toBeUndefined()
     await live.unmount()
   })
 
@@ -3078,8 +3157,8 @@ describe('1.6.0: cost guardrails', () => {
     await $.turn.start({ text: '고쳐줘', turnId: 't1' })
     await $.tool.call(EDIT_A)
     const live = await pane($)
-    expect(await live.find({ type: 'Text', text: /● 작업 중: 파일 1개/ })).toBeDefined()
-    expect(await live.find({ type: 'Text', text: /턴이 끝나면 노트를 씁니다/ })).toBeUndefined()
+    expect(await live.find({ type: 'Box', key: 'live', text: '● 작업 중 · 파일 1개' })).toBeDefined()
+    expect(await live.find({ type: 'Text', text: /노트를 씁니다/ })).toBeUndefined()
     await live.unmount()
     await $.turn.complete({ answer: '바꿨습니다', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
     await finish(w)
@@ -3097,7 +3176,7 @@ describe('1.6.0: cost guardrails', () => {
     await $.turn.start({ text: '고쳐줘', turnId: 't1' })
     await $.tool.call(EDIT_A)
     const live = await pane($)
-    expect(await live.find({ type: 'Text', text: /● 작업 중: 파일 1개 · 턴이 끝나면 노트를 씁니다/ })).toBeDefined()
+    expect(await live.find({ type: 'Box', key: 'live', text: '● 작업 중 · 파일 1개 · 끝나면 노트를 씁니다' })).toBeDefined()
     await live.unmount()
   })
 
@@ -3155,7 +3234,7 @@ describe('1.6.0: cost guardrails', () => {
     expect((await learn($, 'last')).text).toBe('이 노트는 아직 복사할 글이 없습니다 · 자동 노트가 꺼져 있습니다')
     const ui = await pane($)
     await ui.press({ key: 'prev' })
-    expect(await ui.find({ type: 'Text', text: /띄어쓰기·줄바꿈만 바뀌어 노트를 쓰지 않았습니다/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '띄어쓰기·줄바꿈만 바뀌었습니다' })).toBeDefined()
     await ui.unmount()
   })
 })
@@ -3251,7 +3330,9 @@ describe('1.6.0: the team file', () => {
     w.files.set(TEAM_PATH, TEAM)
     await start($)
     const ui = await pane($)
-    expect(await ui.find({ type: 'Text', text: '팀 용어 1개로 연습할 수 있습니다 · 4에서 s' })).toBeDefined()
+    // 1.14.0: the place said first, as the pane names it (TeamWay's '4에서 s' kept for what else reads it).
+    expect(await ui.find({ type: 'Text', text: '팀 용어 1개로 연습할 수 있습니다 · 퀴즈 탭에서 s' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '팀 용어 1개' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /팀 규칙 파일을 읽었습니다/ })).toBeUndefined()
     await ui.unmount()
   })
@@ -3355,10 +3436,10 @@ describe('1.6.0: reviews go by recall, ten a day; a concept known leaves them', 
     await seeAnswer($)
     await ui.press({ key: 'quiz-right' })
     expect(await ui.find({ type: 'Text', text: /3문제 중 2개 맞혔습니다 · .* · 오늘 복습을 마쳤습니다 · 남은 개념은 내일 나옵니다$/ })).toBeDefined()
-    // Today's done: no q anywhere, and what still points at the review says 4 instead.
+    // Today's done: no q anywhere, and the concepts view says the day's part is done (1.14.0: in green, no key named).
     await ui.press({ key: 'view-concepts' })
     expect(await ui.find({ type: 'Button', key: 'review' })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /복습할 개념 \d+개 · 틀린 것 먼저, 잊을 때쯤 다시 나옵니다 · 오늘 몫은 마쳤습니다 · 4로 퀴즈$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '✓ 오늘 몫은 마쳤습니다' })).toMatchObject({ props: { color: 'green' } })
     await ui.unmount()
     expect((await learn($, 'stats')).text).toContain('· 오늘 몫은 마쳤습니다 · /learn 퀴즈 (패널에서는 4)')
     expect((await learn($, 'concepts')).text).toBe((await learn($, 'stats')).text)
@@ -3593,7 +3674,7 @@ describe('1.6.0: quiz kinds, the note that taught a missed concept, and /learn q
     await ui.press({ key: 'quiz-note' })
     await w.clock.settle()
     // The first note, held in place: the note view, its tools (r) under it.
-    expect(await ui.find({ type: 'Text', text: /^노트 1\/2 · / })).toBeDefined()
+    expect(await contextOf(ui)).toMatch(/^◀ 1\/2 ▶ · /)
     expect(await ui.find({ type: 'Button', key: 'trace' })).toBeDefined()
     expect(w.models).toHaveLength(calls)
 
@@ -3605,12 +3686,12 @@ describe('1.6.0: quiz kinds, the note that taught a missed concept, and /learn q
     await ui.press({ key: 'quiz-note' })
     await w.clock.settle()
     // The newest note: followed, as the pane does for the last one.
-    expect(await ui.find({ type: 'Text', text: /^노트 2\/2 · / })).toBeDefined()
+    expect(await contextOf(ui)).toMatch(/^◀ 2\/2 ▶ · /)
     expect(w.models).toHaveLength(calls)
     await w.clock.advance(5)
     await turn($, () => $.tool.call({ ...EDIT_A, tool_use_id: 'u3' }), 't3', '셋째 요청')
     await finish(w)
-    expect(await ui.find({ type: 'Text', text: /^노트 3\/3 · / })).toBeDefined()
+    expect(await contextOf(ui)).toMatch(/^◀ 3\/3 ▶ · /)
     await ui.unmount()
   })
 
@@ -3813,7 +3894,7 @@ describe('1.6.0: quiz kinds, the note that taught a missed concept, and /learn q
     await finish(w)
     const ui = await pane($)
     await ui.press({ key: 'prev' })
-    expect(await ui.find({ type: 'Text', text: /^노트 1\/2 · / })).toBeDefined()
+    expect(await contextOf(ui)).toMatch(/^◀ 1\/2 ▶ · /)
     // A note before 1.7.0's practice (직접 확인해 볼 것) has no t: the review is q's and s's.
     expect(await ui.find({ type: 'Button', key: 'note-drill' })).toBeUndefined()
     w.answer = 'Q1: 문제 하나\nA1: 답 하나'
@@ -3851,18 +3932,23 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     const w = world(on, 'ok', null, true, store)
     await start($)
     const ui = await pane($)
+    // No note here yet (1.14.0): q is the footer's one primary, `복습 1개 시작`, and no chip by the tabs.
     const review = await ui.find({ type: 'Button', key: 'review' })
-    expect(review?.text).toMatch(/복습 1개/)
-    expect(review?.props.hotkey).toBe('q')
-    // A Button draws no colour of its own: a yellow mark beside it.
-    expect((await ui.find({ type: 'Text', text: '●' }))?.props.color).toBe('yellow')
+    expect(review?.props).toMatchObject({ hotkey: 'q', label: '복습 1개 시작', variant: 'primary' })
+    expect(await ui.findAll({ type: 'Button', key: 'review' })).toHaveLength(1)
+    expect(await ui.find({ type: 'Text', text: '●' })).toBeUndefined()
+    // In the concepts view the chip by the tabs: a Button draws no colour of its own, a yellow mark beside it.
+    await ui.press({ key: 'view-concepts' })
+    expect((await ui.find({ type: 'Button', key: 'review' }))?.props).toMatchObject({ hotkey: 'q', label: '복습 1' })
+    expect((await ui.find({ type: 'Text', text: /^●$/ }))?.props.color).toBe('yellow')
+    expect((await ui.find({ type: 'Box', key: 'review-chip' }))?.props.flexWrap).toBe('nowrap')
 
     w.answer = 'Q1: 문제 하나\nA1: 답 하나'
     await ui.press({ key: 'review' })
     await w.clock.settle()
     expect(w.models).toHaveLength(1)
     expect(await ui.find({ type: 'Text', text: /^문제 1\/1/ })).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: '4: 퀴즈' }))?.props).toMatchObject({ bold: true, underline: true })
+    expect((await ui.find({ type: 'Text', text: '▸ 퀴즈' }))?.props).toMatchObject({ bold: true, color: 'claude' })
     // On the quiz view there is no q: the review is on show.
     expect(await ui.find({ type: 'Button', key: 'review' })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: '●' })).toBeUndefined()
@@ -3922,12 +4008,10 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     const ui = await pane($)
     const write = await ui.find({ type: 'Button', key: 'write', text: '다시 쓰기' })
     expect(write?.props).toMatchObject({ hotkey: 'w', dimColor: true })
-    // Last in the row under the note, after the views and the note's own tools.
+    expect(write?.props.variant).toBeUndefined()
+    // 1.14.0: at the note's end with c (1.7.0), dim, apart from the footer's field and its keys; never in the top rows.
     const keys = (await ui.findAll({ type: 'Button' })).map(one => one.key)
-    expect(keys.slice(0, 2)).toEqual(['prev', 'next'])
-    // c (1.7.0) just before it, as dim.
-    expect(keys.slice(keys.indexOf('trace') + 1, keys.indexOf('write') + 1)).toEqual(['ask-type', 'share', 'write'])
-    expect(keys.indexOf('write')).toBeGreaterThan(keys.indexOf('view-split'))
+    expect(keys).toEqual(['view-split', 'view-concepts', 'view-quiz', 'share', 'write', 'easier', 'trace', 'ask-type'])
     await ui.press({ key: 'write' })
     await w.clock.settle()
     expect(w.models).toHaveLength(2)
@@ -3980,19 +4064,23 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     await learn($, 'quiz')
     const ui = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
     await ui.press({ key: 'view-quiz' })
-    expect((await ui.find({ type: 'Input', key: mineKey(store, 0) }))?.props.autoFocus).toBe(true)
-    // Before a first try no answer waits a Tab away (1.7.0 D4): h while the hint is still to see, and "모르겠어요" the way out.
-    expect(await ui.find({ type: 'Text', text: "답 칸에서 Enter: 채점 · 모르면 '모르겠어요' · Tab: 버튼으로 (h 힌트 · 1~4 보기)" })).toBeDefined()
+    const field = await ui.find({ type: 'Input', key: mineKey(store, 0) })
+    expect(field?.props.autoFocus).toBe(true)
+    // "모르겠어요" the way out, in the field itself (1.14.0); before a first try no answer waits a Tab away (1.7.0 D4):
+    // h while the hint is still to see.
+    expect(field?.props.placeholder).toBe('답 또는 모르겠어요')
+    expect(await ui.find({ type: 'Button', key: 'quiz-hint' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'quiz-answer' })).toBeUndefined()
+    // The ring in the field (it takes it by itself): the key line says Tab to the buttons and Esc, once, at the bottom.
+    expect(await keyLineOf(ui)).toBe('Tab: 버튼으로 · Esc: 대화로')
+    expect(await ui.find({ type: 'Text', text: /답 칸에서 Enter|한\/영 상관없이|영문 상태에서/ })).toBeUndefined()
     await ui.press({ key: 'quiz-hint' })
-    expect(await ui.find({ type: 'Text', text: "답 칸에서 Enter: 채점 · 모르면 '모르겠어요' · Tab: 버튼으로 (1~4 보기)" })).toBeDefined()
-    // Over the field the keys line says where the keys go first, that the answer may be typed in either input mode,
-    // and (as 9795f1a meant) that the buttons a Tab away take their letter keys in the English one.
-    expect(await ui.find({ type: 'Text', text: 'Esc: 대화로 돌아가기 · 답은 한/영 상관없이, 버튼의 글자 키는 영문 상태에서' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'quiz-hint' })).toBeUndefined()
     await ui.unmount()
-    // Not holding the keys, the pane says how to reach them instead, the input mode too.
+    // Not holding the keys, the pane says how to reach the field instead.
     const idle = await pane($, 'terminal', { ...PANE_PROPS, isFocused: false })
     expect(await idle.find({ type: 'Text', text: /Tab: 버튼으로/ })).toBeUndefined()
-    expect(await idle.find({ type: 'Text', text: 'ctrl+x tab: 답 칸으로 · 보기를 바꾸려면 그 뒤 Tab · 글자 키는 영문 상태에서' })).toBeDefined()
+    expect(await keyLineOf(idle)).toBe('ctrl+x tab: 답 칸으로')
     await idle.unmount()
   })
 
@@ -4095,7 +4183,7 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     expect(w.models).toHaveLength(0)
     expect(w.focused.at(-1)).toBe(false)
     const ui = await pane($)
-    expect(await ui.find({ type: 'Text', text: '4: 퀴즈' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '▸ 퀴즈' })).toBeDefined()
     await ui.unmount()
   })
 

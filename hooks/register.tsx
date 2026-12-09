@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { ElementConstructor, ElementTable, EngineInterface, HookFailure, InputProps, ModelUsage, Register, RenderSurface, UiOpenResult } from 'claude-code'
+import type { ElementConstructor, ElementTable, EngineInterface, HookFailure, InputProps, ModelUsage, ProgressProps, Register, RenderSurface, UiOpenResult } from 'claude-code'
 
 import type {
   LearnAsk,
@@ -376,37 +376,18 @@ import {
   singleDefs,
   ruleAskText,
   RULE_CAP_NUDGE,
+  cellWidth,
 } from './notes'
 
 const PANE = 'learn-notes'
 const TITLE = '학습 노트'
 /**
- * How the pane's keys are reached while it does not hold them. A Korean input mode sends `ㅂ` for `q`, which no
- * letter hotkey matches, so the English one is named; a digit is the same in both.
+ * The dim line under r's walk-through while its 생각해 보기 is open (1.8.0, openThink): the question field takes an
+ * answer too, or, where no field is drawn (the mobile app), /learn 질문 does. Never a move of the focus: the
+ * walk-through is read first. How the keys reach the field is the key line's (1.14.0: no key named here).
  */
-const KEYS_HINT = 'ctrl+x tab: 패널 고르기 · 숫자 키는 한/영 상관없이, 글자 키는 영문 상태에서'
-/** The same line while the pane holds the keys: how to give them back, and the input mode the letter keys need. */
-const FOCUSED_HINT = 'Esc: 대화로 돌아가기 · 글자 키는 영문 상태에서'
-/**
- * The two lines in the quiz view while a question waits in its answer field, which takes the keys first: the answer
- * may be typed in either input mode, the buttons a Tab away still need the English one for their letter keys.
- */
-const ANSWER_KEYS_HINT = 'ctrl+x tab: 답 칸으로 · 보기를 바꾸려면 그 뒤 Tab · 글자 키는 영문 상태에서'
-const ANSWER_FOCUSED_HINT = 'Esc: 대화로 돌아가기 · 답은 한/영 상관없이, 버튼의 글자 키는 영문 상태에서'
-
-/**
- * The dim line under r's walk-through while its 생각해 보기 is open (1.8.0, openThink), by where the answer goes from
- * here: i into the question field while the terminal's pane holds the keys, the line naming the input mode i needs
- * (FOCUSED_HINT, which says so too, is drawn above the note, and r's answer is scrolled to the top: on a long note it
- * is out of sight by then, and i in 한글 types ㅑ, which does nothing); ctrl+x tab first while they are in the prompt,
- * so `i0이요` never reaches the main Claude (the line is the first one from then on); a click in the desktop app;
- * /learn 질문 where no field is drawn (the mobile app). Never a move of the focus: the walk-through is read first,
- * and in the field p, n and 1~4 would be typed as words.
- */
-const THINK_HINT_FOCUSED = 'i(영문 상태): 질문 칸에 답 적기 · 넘어가도 됩니다'
-const THINK_HINT_KEYS = 'ctrl+x tab 뒤 i: 질문 칸에 답 적기 · 넘어가도 됩니다'
-const THINK_HINT_CLICK = '질문 칸을 눌러 답을 적어 보세요 · 넘어가도 됩니다'
-const THINK_HINT_ELSEWHERE = '답해 보려면 /learn 질문 뒤에 내 생각을 적습니다 (예: /learn 질문 0이 나와요) · 넘어가도 됩니다'
+const THINK_HINT_FIELD = '아래 칸에 내 생각을 적어 보세요 · 건너뛰어도 됩니다'
+const THINK_HINT_ELSEWHERE = '대화창에 /learn 질문 뒤에 내 생각을 적어 보세요 · 건너뛰어도 됩니다'
 /**
  * The question field's placeholder, as 1.7.0's, and while a walk-through's 생각해 보기 is open: no particle on 점, so
  * the field's row (`질문: … ⏎ 묻기`) stays in the 40 cells a narrow dock gives it.
@@ -853,6 +834,58 @@ let lookedAt = Number.NEGATIVE_INFINITY
  * render hook may not write state.
  */
 let lastDraw: { placement: 'dock' | 'inline'; columns: number } | undefined
+/**
+ * Which of the pane's newer drawing props this Claude Code takes (1.14.0 panel): a prop a build does not know
+ * refuses the whole tree, and the engine then draws its own in the pane's place. `scroll` (Box overflowY) came in
+ * 2.1.337, `maxLines` (Text) in 2.1.326, a Button's own child beside its label in 2.1.295 (each checked with
+ * `claude plugin test` on the builds around it). Without them the pane draws as before 1.14.0: the whole tree scrolls.
+ */
+type PaneCaps = { scroll: boolean; maxLines: boolean; glyph: boolean }
+const PANE_CAPS_ALL: PaneCaps = { scroll: true, maxLines: true, glyph: true }
+const PANE_CAPS_NONE: PaneCaps = { scroll: false, maxLines: false, glyph: false }
+/** The engine's version read once per load (paneCapsOf). */
+let paneCaps: Promise<PaneCaps> | undefined
+/**
+ * The caps of a version as `$.session.version()` spells it (`2.1.337`, `2.1.337-dev`). One that cannot be read (a
+ * test kit answers none) counts as this build's: every release answers it, the call is not missing.
+ */
+function capsOf(version: string | undefined): PaneCaps {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')
+  if (!m) return PANE_CAPS_ALL
+  const n = Number(m[1]) * 1_000_000 + Number(m[2]) * 1_000 + Number(m[3])
+  return { scroll: n >= 2_001_337, maxLines: n >= 2_001_326, glyph: n >= 2_001_295 }
+}
+/** This engine's caps, read once a load; a build with no `$.session.version` at all is an old one. */
+function paneCapsOf($: EngineInterface): Promise<PaneCaps> {
+  if (!paneCaps) {
+    try {
+      paneCaps = $.session.version().then(
+        one => capsOf(one.base ?? one.version),
+        () => PANE_CAPS_ALL,
+      )
+    } catch {
+      paneCaps = Promise.resolve(PANE_CAPS_NONE)
+    }
+  }
+  return paneCaps
+}
+/**
+ * Where the pane's focus ring is, as the last move that landed put it (ui.focus): an element's key, null for one of
+ * the engine's own stops, undefined while no move is known since the pane took the keys. Kept in memory only.
+ */
+let ring: string | null | undefined
+/** The Buttons and fields the pane drew last, and whether one field takes the ring by itself (autoFocus). */
+let drawnKeys: { buttons: ReadonlySet<string>; inputs: ReadonlySet<string>; isAutoInput: boolean } = { buttons: new Set(), inputs: new Set(), isAutoInput: false }
+/** The ring's place as the key line was last drawn for it. */
+let drawnRing: RingState | undefined
+/** Where the ring is for the key line: in a field, on a Button (or an engine stop), or on nothing. */
+type RingState = 'field' | 'button' | 'nothing'
+/** The ring's place: a key not drawn last (gone, or never known) counts as a field, where a letter is typed and not pressed. */
+function ringState(): RingState {
+  if (ring === undefined) return drawnKeys.isAutoInput ? 'field' : 'nothing'
+  if (ring === null || drawnKeys.buttons.has(ring)) return 'button'
+  return 'field'
+}
 /** The terminal as the spinner was last drawn on it: its width, and whether it is fullscreen. */
 let lastViewport: { columns: number; isFullscreen: boolean } | undefined
 /** This load's faults (see fault), the newest last: /learn 진단 reads them with the store's. */
@@ -1263,7 +1296,7 @@ async function openPane($: EngineInterface, focus: boolean): Promise<boolean> {
 function noPaneText(surfaces: readonly RenderSurface[], isCloud: boolean): string {
   if (surfaces.includes('desktop')) return DESKTOP_WAIT_TEXT
   if (isCloud) {
-    return `${NO_PANE_TEXT} 이 세션은 클라우드 컴퓨터에서 돌아 지금 보는 화면에는 패널이 없습니다 · 여기서는 /learn 복습 · /learn 퀴즈 1 내 답 · /learn 질문으로 대화창에서 배웁니다.`
+    return `${NO_PANE_TEXT} 이 세션은 클라우드 컴퓨터에서 돌아 지금 보는 화면에는 패널이 없습니다 · 여기서는 /learn 복습 · /learn 퀴즈 1 안녕, 민수 · /learn 질문으로 대화창에서 배웁니다.`
   }
   if (surfaces.length === 0) return NO_SURFACE_TEXT
   return NO_PANE_TEXT
@@ -3826,8 +3859,6 @@ const drillShowing = new Set<string>()
 const DRILL_BLANK_FEEDBACK = 'a로 예시 답을 읽어 보고, 다음에 이 개념이 나오면 다시 고쳐 보세요.'
 /** Under a first try waiting for its try again where no field is drawn (the mobile app): where it goes, and a here. */
 const DRILL_AGAIN_ELSEWHERE = '한 번 더는 터미널·데스크톱 패널에서 고칩니다 · a: 예시 답'
-/** After the line under a practice's field while the terminal's pane does not hold the keys: they go to the field first, as a quiz's. */
-const DRILL_KEYS_TAIL = ' · ctrl+x tab: 고칠 줄 칸으로'
 
 /** A note's practice field: the first try's, and the try again's (a new element, holding the first try's line). */
 function drillFieldKey(id: string, isAgain = false): string {
@@ -5967,8 +5998,22 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // Where the ring lands, for the pane's key line (1.14.0): saved once the move landed; drawn again only when the line would change.
+  on('ui.focus', { requestId: PANE }, async ($, e, next) => {
+    const result = await next(e)
+    if (result.deny === undefined) {
+      ring = e.element ?? null
+      if (drawnRing !== undefined && ringState() !== drawnRing) $.ui.invalidate('ui.render')
+    }
+    return result
+  }).catch(($, e, next) => {
+    hookFailed($, next.error, 'pane', 'ui.focus')
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    lastDraw = { placement: e.props.placement, columns: e.props.bodyColumns }
+    // `full` and `widget` read as /learn 진단 has always said them: not docked beside the transcript.
+    lastDraw = { placement: e.props.placement === 'dock' ? 'dock' : 'inline', columns: e.props.bodyColumns }
     const el = $.ui.resolve(e)
     const { Box, Text, Button } = el
     const list = await read($, notes)
@@ -5978,7 +6023,6 @@ export const register: Register = (on, options) => {
     const index = await read($, concepts)
     const map = await read($, aliases)
     const now = await $.clock.now()
-    const isDock = e.props.placement === 'dock'
     const hasConcepts = Object.keys(index).length > 0
     const days = await read($, activity)
     const stats = statsOf(days, now)
@@ -6013,206 +6057,222 @@ export const register: Register = (on, options) => {
 
     const at = shownAt(list, wanted)
     const note = list[at]
-    // Before the first note, a note's own view (전/후) shows the note view's welcome.
+    // Before the first note, a note's own view (바뀐 코드) shows the note view's welcome.
     const shown: LearnView = note || isWhole(mode) ? mode : 'note'
 
     // Past today's limit (dailyAutoNotes), or with the account's window nearly used up as the last turn's end read
     // it, the turn's end writes no note: the live line promises none.
     const willWrite = cfg.isAutoNote && !isLimitReached(cfg, stamp(now).day) && quotaHeld === undefined
-    const liveBlock = running && running.changes.length > 0 ? liveView(running, isDock, willWrite, el) : null
     const root = await $.session.root()
     const systemHint = isSystemFolder(root) ? (
       <Text color="yellow" wrap="wrap">
         {systemFolderHint(root)}
       </Text>
     ) : null
+    const caps = await paneCapsOf($)
+    const isTerminal = e.surface === 'terminal'
+    const columns = e.props.bodyColumns
     // The terminal's pane takes the keys from /learn 복습, a click or ctrl+x tab; Esc gives them back to the prompt.
-    const isTerminalFocus = e.surface === 'terminal' && e.props.isFocused === true
+    const isTerminalFocus = isTerminal && e.props.isFocused === true
+    // The keys went back to the prompt: where the ring stands when the pane takes them again is that take's. The ring
+    // and the key line are the terminal's alone, so another surface's drawing leaves them as they are.
+    if (isTerminal && !e.props.isFocused) ring = undefined
+    const Input = fieldOf(el, e.surface)
     // The quiz view with an answer field to type in: the keys go there first (autoFocus), in either input mode.
     const asked = current ? current.items.findIndex(item => item.result === undefined) : -1
-    const isAnswering = shown === 'quiz' && current !== null && asked !== -1 && isOpen(current, current.items[asked]!) && fieldOf(el, e.surface) !== undefined && run.checking !== asked
-    const keysHint =
-      e.surface === 'terminal' ? (
-        <Text dimColor wrap="wrap">
-          {isAnswering ? (e.props.isFocused ? ANSWER_FOCUSED_HINT : ANSWER_KEYS_HINT) : e.props.isFocused ? FOCUSED_HINT : KEYS_HINT}
-        </Text>
-      ) : null
+    const isAnswering = shown === 'quiz' && current !== null && asked !== -1 && isOpen(current, current.items[asked]!) && Input !== undefined && run.checking !== asked
     // q is for the review not on show: the quiz view offers it too once its quiz is all graded (as the status line's
     // view /learn opens on, kept from before), not while a question waits for its answer or a quiz is made.
     const isReviewOn = shown === 'quiz' && (run.isMaking || (current?.items.some(item => isAwaited(current, item, now)) ?? false))
-    const strip = viewStrip($, cfg, shown, note !== undefined, isReviewOn ? 0 : review.left, el)
+    const left = isReviewOn ? 0 : review.left
+    const hasTabs = note !== undefined || canQuiz
+    // Exactly one q a screen: the chip by the tabs, or the footer's on the welcome and in the quiz view.
+    const isQuizOrWelcome = shown === 'quiz' || (!note && shown === 'note')
+    const chip = isQuizOrWelcome ? 0 : left
 
-    if (!note) {
-      // The team file read for this project, if any: its notes will follow its rules and terms.
-      const rules = teamFile
-      // No note in this project yet: concepts learned elsewhere, and a quiz on them, are still one key away; so are the
-      // team's terms (1.7.0 D6), its rules read said only when it has none to practise (or nothing was read at all).
-      const welcome = (
-        <Box flexDirection="column" marginTop={canQuiz ? 1 : 0}>
-          <Text bold>아직 학습 노트가 없습니다</Text>
-          <Text wrap="wrap">
-            Claude에게 파일을 만들거나 고쳐 달라고 요청해 보세요. 턴이 끝나면 무엇이 왜 바뀌었고 무엇을 배울 수 있는지 노트로 정리해
-            여기에 보여 줍니다.
-          </Text>
-          <Text dimColor wrap="wrap">
-            예: "hello.js에 이름을 받아 인사하는 함수를 만들어 줘"
-          </Text>
-          {hasConcepts && (
-            <Text dimColor wrap="wrap">
-              지금까지 배운 개념 {Object.keys(index).length}개가 있습니다 · 3으로 보기 · 4로 퀴즈
-            </Text>
-          )}
-          {rules && (
-            <Text dimColor wrap="wrap">
-              {team ? teamPracticeText(team.total, team.unmet.length, team.way) : teamText(rules)}
-            </Text>
-          )}
-        </Box>
-      )
+    // A minimized pane on the desktop app: one line read at a glance.
+    if (e.props.placement === 'widget') {
       return (
-        <Box flexDirection="column">
-          {systemHint}
-          {liveBlock}
-          {canQuiz && strip}
-          {canQuiz && keysHint}
-          {canQuiz && shown !== 'note' ? (
-            <Box marginTop={1} flexDirection="column">
-              {shown === 'quiz'
-                ? quizView($, cfg, current, run, canQuiz, now, review, list, isTerminalFocus, el, e.surface, slipOf, quizStart, isAdded, afterOf)
-                : conceptsView($, index, map, list, now, cfg.isAutoSave, stats, review.left, el, slipRecord, team, marks)}
-            </Box>
-          ) : (
-            welcome
-          )}
+        <Box>
+          <Text wrap="truncate-end">{glanceText(list.length, running !== null && running.changes.length > 0, review.left)}</Text>
         </Box>
       )
     }
 
-    const isBusy = isWriting(note.id)
-    const totalAdded = note.changes.reduce((sum, c) => sum + c.added, 0)
-    const totalRemoved = note.changes.reduce((sum, c) => sum + c.removed, 0)
-    const fileCount = note.changes.length + note.moreFiles
-    const withheld = note.withheld ?? []
-    const redacted = note.changes.reduce((sum, c) => sum + (c.redacted ?? 0), 0)
-    // A note waiting for its try again is drawn so before its write lets go (noteBody): no call is being made.
-    const writeLabel = isRetryArmed(note) ? '바로 쓰기' : isBusy ? '쓰는 중…' : note.status === 'off' ? '노트 쓰기' : '다시 쓰기'
-    // Above the code, the note's own words on what the change does differently.
-    const summary = note.status === 'ready' ? changeSection(note.text) : undefined
-    // Its practice (1.7.0): a line of its code to change, t under it.
-    const drill = note.status === 'ready' ? drillOf(note.text, note.changes, build.isRuleDrill) : undefined
-    const practice = await read($, drillRun)
+    const tabs = hasTabs ? tabRow($, cfg, shown, note !== undefined, chip, columns, el) : null
+    const isLive = running !== null && running.changes.length > 0
+    const isDock = e.props.placement !== 'inline'
+    const liveRow = isLive ? liveLine(running!, isDock, willWrite, columns, el) : null
+    // Inline the live line names the files itself; elsewhere they are listed under it, or at the body's top in a frame.
+    const liveFiles = isLive && isDock ? liveFileList(running!, el) : null
+    const ask = note ? (asks[note.id] ?? { isAsking: false, error: null, draft: null }) : undefined
 
-    const body =
-      shown === 'quiz' ? (
-        quizView($, cfg, current, run, canQuiz, now, review, list, isTerminalFocus, el, e.surface, slipOf, quizStart, isAdded, afterOf)
-      ) : shown === 'concepts' ? (
-        conceptsView($, index, map, list, now, cfg.isAutoSave, stats, review.left, el, slipRecord, team, marks)
-      ) : shown === 'note' ? (
-        <Box flexDirection="column">
-          {noteBody(note, isBusy, offText(note, cfg, now), el, drill)}
-          {note.status === 'ready' && note.concepts.length > 0 && conceptLine(note, index, map, el, slipsNow)}
-          {note.status === 'ready' &&
-            noteTools($, cfg, note, writeLabel, asks[note.id] ?? { isAsking: false, error: null, draft: null }, el, e.surface, drill, practice, isTerminalFocus, now)}
+    // The body, the footer above the key line (an error for the view's field, the field, its row of buttons) and the
+    // context row, by view.
+    let context: JSX.Element | null = null
+    let body: JSX.Element | null = null
+    let footer: FooterPart[] = []
+    // The view's field the key line's i moves to, while one is drawn.
+    let field: { key: string; button: string; label: string } | undefined
+    const q = (label: string): FooterPart => ({
+      text: `q: ${label}`,
+      node: (
+        <Box key="footer-review">
+          <Button key="review" hotkey="q" plain variant="primary" label={label} onPress={() => reviewNow($, cfg)}>
+            {caps.glyph ? <Text bold>{label}</Text> : null}
+          </Button>
         </Box>
-      ) : (
+      ),
+    })
+
+    if (!note) {
+      // No note in this project yet: concepts learned elsewhere, and a quiz on them, are still one key away; so are the
+      // team's terms (1.7.0 D6), its rules read said only when it has none to practise (or nothing was read at all).
+      if (shown === 'quiz') {
+        context = quizContext(current, review, now, caps, el)
+        body = quizView($, cfg, current, run, canQuiz, now, review, list, isTerminalFocus, el, e.surface, slipOf, quizStart, isAdded, afterOf)
+        if (left > 0) footer = [q(`복습 ${left}개 시작`)]
+      } else if (shown === 'concepts') {
+        context = conceptsContext(index, now, stats, caps, el)
+        body = conceptsView($, index, map, list, now, cfg.isAutoSave, stats, review.left, el, slipRecord, team, marks)
+      } else {
+        context = canQuiz ? (
+          <Box key="context">
+            <Text wrap="truncate-end" {...oneLine(caps)}>
+              이 폴더의 노트는 아직 없습니다
+            </Text>
+          </Box>
+        ) : null
+        body = welcomeView(canQuiz, Object.keys(index).length, teamFile, team, review.left, el)
+        if (canQuiz && review.left > 0) footer = [q(`복습 ${review.left}개 시작`)]
+      }
+    } else {
+      const isBusy = isWriting(note.id)
+      // Its practice (1.7.0): a line of its code to change, t under it.
+      const drill = note.status === 'ready' ? drillOf(note.text, note.changes, build.isRuleDrill) : undefined
+      const practice = await read($, drillRun)
+      // A note still to write: its one button, the footer's (1.14.0: no longer at the top, nor named in the line above it).
+      const write = writeLabelOf(note, isBusy)
+      const writeRow: FooterPart[] =
+        write === undefined
+          ? []
+          : [
+              {
+                text: `w: ${write}`,
+                node: (
+                  <Box key="footer-write">
+                    <Button key="write" hotkey="w" plain variant="primary" label={write} onPress={() => void writeNote($, cfg, note.id, { isRewrite: note.savedAs !== null })}>
+                      {caps.glyph ? <Text bold>{write}</Text> : null}
+                    </Button>
+                  </Box>
+                ),
+              },
+            ]
+      if (shown === 'quiz') {
+        context = quizContext(current, review, now, caps, el)
+        body = quizView($, cfg, current, run, canQuiz, now, review, list, isTerminalFocus, el, e.surface, slipOf, quizStart, isAdded, afterOf)
+        if (left > 0) footer = [q(`복습 ${left}개 시작`)]
+      } else if (shown === 'concepts') {
+        context = conceptsContext(index, now, stats, caps, el)
+        body = conceptsView($, index, map, list, now, cfg.isAutoSave, stats, review.left, el, slipRecord, team, marks)
+      } else {
+        context = contextRow($, note, at, list.length, now, caps, el)
+        if (shown === 'note' && note.status === 'ready') {
+          const tools = noteTools($, cfg, note, ask!, el, e.surface, drill, practice, isTerminalFocus, now)
+          body = (
+            <Box flexDirection="column">
+              {noteBody(note, isBusy, offText(note, cfg, now, false), el, drill)}
+              {withheldLine(note, el)}
+              {note.concepts.length > 0 && conceptLine(note, index, map, el, slipsNow)}
+              {tools.body}
+            </Box>
+          )
+          footer = tools.footer
+          if (tools.field) field = { key: tools.field, button: 'ask-type', label: tools.isThink ? '답 칸으로' : '질문 칸으로' }
+        } else if (shown === 'note') {
+          body = noteBody(note, isBusy, offText(note, cfg, now, false), el, drill)
+          footer = writeRow
+        } else {
+          body = splitBody(note, el)
+          footer = writeRow
+        }
+      }
+    }
+    if (isAnswering) {
+      const item = current!.items[asked]!
+      field = { key: item.firstTry !== undefined ? `${quizFieldKey(current!.at, asked)}-again` : quizFieldKey(current!.at, asked), button: 'quiz-type', label: '답 칸으로' }
+    }
+
+    // Before any note or concept: the welcome alone, nothing to press yet.
+    if (!hasTabs) {
+      return (
         <Box flexDirection="column">
-          {summary && (
-            <Box flexDirection="column" marginBottom={1}>
-              {changeItems(summary.items, el)}
-            </Box>
-          )}
-          <Text dimColor wrap="wrap">
-            바뀐 줄은 −·+로, 그 줄에서 바뀐 낱말은 굵게 표시합니다
-          </Text>
-          {note.changes.map(change => (
-            <Box key={`file-${change.path}`} flexDirection="column" marginTop={1}>
-              <Text bold wrap="truncate-start">
-                {change.file}
-              </Text>
-              <Text dimColor>
-                {kindText(change.kind)} · +{change.added} −{change.removed}
-                {change.isCut && change.diff !== '' ? ' · 길어서 앞부분만' : ''}
-              </Text>
-              {change.diff === '' ? <Text dimColor>(파일이 커서 바뀐 곳을 만들지 못했습니다)</Text> : splitView(change, el)}
-            </Box>
-          ))}
-          {note.moreFiles > 0 && (
-            <Box marginTop={1}>
-              <Text dimColor>그 밖에 파일 {note.moreFiles}개 (너무 많아 생략)</Text>
-            </Box>
-          )}
-          {withheld.length > 0 && (
-            <Box marginTop={1}>
-              <Text dimColor wrap="wrap">
-                노트에서 뺀 파일: {withheldText(withheld)}
-              </Text>
-            </Box>
-          )}
+          {systemHint}
+          {liveRow}
+          {liveFiles}
+          {body}
         </Box>
       )
+    }
 
+    // The ring's place from what this drawing holds, for the key line; the key line itself is drawn last.
+    if (isTerminal) drawnKeys = keysIn([tabs, context, body, ...footer.map(part => part.node)])
+    const ringNow = ringState()
+    if (isTerminal) drawnRing = ringNow
+    const keys = keyLine($, isTerminal, e.props.isFocused, ringNow, isAnswering, field, el)
+    // Every fixed row, as many as they may take: the frame needs eight rows of the body left beside them.
+    const rows = (text: string) => Math.max(1, Math.ceil(cellWidth(text) / Math.max(1, columns)))
+    const fixed =
+      (systemHint ? rows(systemFolderHint(root)) : 0) +
+      rows(tabText(shown, note !== undefined, chip)) +
+      (liveRow ? 1 : 0) +
+      (context ? 1 : 0) +
+      2 +
+      footer.reduce((sum, part) => sum + Math.min(rows(part.text), part.isField ? Math.floor(e.props.scroll.bodyRows / 3) : Infinity), 0) +
+      (keys ? rows(keys.text) : 0) +
+      1
+    const isFramed = isTerminal && (e.props.placement === 'dock' || e.props.placement === 'full') && caps.scroll && e.props.scroll.bodyRows - fixed >= 8
+    const rule = isTerminal ? (
+      <Text dimColor wrap="truncate-end">
+        {'─'.repeat(Math.max(1, columns))}
+      </Text>
+    ) : null
     return (
       <Box flexDirection="column">
         {systemHint}
-        {liveBlock}
-        {!isWhole(shown) && (
-          <Text wrap="truncate-end">
-            <Text bold>
-              노트 {at + 1}/{list.length}
-            </Text>
-            <Text dimColor>
-              {' '}
-              · {note.isPast ? '지난 세션 · ' : ''}
-              {when(note.at, now)} · 파일 {fileCount}개 · +{totalAdded} −{totalRemoved}
-            </Text>
-          </Text>
-        )}
-        {/* On a line of its own: the header's end is cut in a narrow pane, and this is what keeps code out of the note. */}
-        {!isWhole(shown) && (withheld.length > 0 || redacted > 0) && (
-          <Text dimColor wrap="wrap">
-            {[withheld.length > 0 ? `노트에서 뺀 파일 ${withheld.length}개` : '', redacted > 0 ? `비밀값 ${redacted}곳 가림` : ''].filter(part => part !== '').join(' · ')}
-          </Text>
-        )}
-        {!isWhole(shown) && (
-          <Box flexWrap="wrap" columnGap={2}>
-            <Button key="prev" hotkey="p" plain label="◀ 이전" onPress={() => stepNote($, -1)} />
-            <Button key="next" hotkey="n" plain label="다음 ▶" onPress={() => stepNote($, 1)} />
-            {/* A written note is rewritten from the row under it, dim: up here w is for a note still to write. */}
-            {note.status !== 'ready' && (
-              <Button
-                key="write"
-                hotkey="w"
-                plain
-                dimColor={isBusy}
-                label={writeLabel}
-                onPress={() => void writeNote($, cfg, note.id, { isRewrite: note.savedAs !== null })}
-              />
-            )}
+        {tabs}
+        {liveRow}
+        {!isFramed && liveFiles}
+        {context}
+        {rule}
+        {isFramed ? (
+          <Box overflowY="scroll" flexDirection="column">
+            {liveFiles}
+            {body}
           </Box>
+        ) : (
+          body
         )}
-        {!isWhole(shown) && (
-          <Text dimColor wrap="truncate-end">
-            요청: {note.prompt === '' ? '(없음)' : note.prompt.replace(/\s+/g, ' ')}
-          </Text>
-        )}
-        {strip}
-        {keysHint}
-        <Box marginTop={1} flexDirection="column">
-          {body}
-        </Box>
+        {rule}
+        {footer.map(part => part.node)}
+        {keys?.node}
       </Box>
     )
   }).catch(($, e, next) => {
-    // Two lines in place of an empty pane: what to send, and what still works in the conversation.
+    // Three lines in place of an empty pane: what happened, what to send, and what still works in the conversation.
     if ((next.error.kind as string) !== 're-entry') void fault($, 'pane', 'render', '패널을 그리지 못했습니다')
     const { Box, Text } = $.ui.resolve(e)
+    const [failed, send] = RENDER_FAILED.split(' · ')
     return (
       <Box flexDirection="column">
         <Text color="yellow" wrap="wrap">
-          {RENDER_FAILED}
+          {failed}
         </Text>
         <Text dimColor wrap="wrap">
-          {RENDER_STILL}
+          {send}.
+        </Text>
+        <Text dimColor wrap="wrap">
+          {RENDER_STILL}.
         </Text>
       </Box>
     )
@@ -6230,22 +6290,36 @@ export const register: Register = (on, options) => {
   })
 }
 
+/** The tabs' names in the pane (1.14.0): VIEW_LABEL keeps the old ones for /learn's replies. */
+const PANE_TAB_LABEL: Record<LearnView, string> = { note: '노트', split: '바뀐 코드', concepts: '개념', quiz: '퀴즈' }
+/** Where the pane says the team terms are practised (TeamWay, kept as it is for what else reads it). */
+const PANE_WAY: Record<TeamWay, string> = { '4에서 s': '퀴즈 탭에서 s', '/learn 퀴즈 팀': '/learn 퀴즈 팀' }
+/** A one-line row's cut on a phone too, where the engine takes `maxLines` (paneCapsOf). */
+const oneLine = (caps: PaneCaps): { maxLines?: number } => (caps.maxLines ? { maxLines: 1 } : {})
+
+/** One row of the pane's fixed footer, and its text as wide as it draws, for the frame's budget (paneFrame). */
+type FooterPart = { text: string; node: JSX.Element; isField?: true }
+
 /**
- * The views in one row on keys 1 to 4 (a digit is the same in a Korean input
- * mode), the one shown in bold and underlined: 노트 · 전/후 · 개념 모음 · 퀴즈,
- * or before the first note 노트 · 개념 모음 · 퀴즈 on the same numbers. While
- * today's review has questions `left` (0 while a quiz is answered or made in
- * the quiz view), q starts it. 4 puts the keys in the answer field shown.
+ * The views in one row on keys 1 to 4 (a digit is the same in a Korean input mode): the one shown as `▸ 이름`, bold
+ * in the accent colour and no Button (an inverse name would read as a second focus ring); the others Buttons on their
+ * digit. Before the first note, 바뀐 코드 is a dim name with no digit. While today's review has questions `left`, the
+ * chip `● q: 복습 N` after them, in one Box that never splits, pushed to the right in a wide pane.
  */
-function viewStrip($: EngineInterface, cfg: Config, mode: LearnView, hasNote: boolean, left: number, el: ElementTable) {
+function tabRow($: EngineInterface, cfg: Config, mode: LearnView, hasNote: boolean, left: number, columns: number, el: ElementTable) {
   const { Box, Text, Button } = el
-  const order: readonly LearnView[] = hasNote ? VIEWS : ['note', 'concepts', 'quiz']
-  const items = order.map(one => {
-    const n = String(VIEWS.indexOf(one) + 1)
+  const items = VIEWS.map(one => {
     if (one === mode) {
       return (
-        <Text key={`at-${one}`} bold underline>
-          {n}: {VIEW_LABEL[one]}
+        <Text key={`at-${one}`} bold color="claude">
+          ▸ {PANE_TAB_LABEL[one]}
+        </Text>
+      )
+    }
+    if (one === 'split' && !hasNote) {
+      return (
+        <Text key="tab-split" dimColor>
+          {PANE_TAB_LABEL[one]}
         </Text>
       )
     }
@@ -6256,28 +6330,356 @@ function viewStrip($: EngineInterface, cfg: Config, mode: LearnView, hasNote: bo
             await disarm($)
             await update($, view, () => one)
           }
-    return <Button key={`view-${one}`} hotkey={n} plain label={VIEW_LABEL[one]} onPress={go} />
+    return <Button key={`view-${one}`} hotkey={String(VIEWS.indexOf(one) + 1)} plain label={PANE_TAB_LABEL[one]} onPress={go} />
   })
-  const joined = items.flatMap((item, i) =>
-    i > 0
-      ? [
-          <Text key={`sep-${i}`} dimColor>
-            ·
-          </Text>,
-          item,
-        ]
-      : [item],
-  )
   return (
-    <Box flexWrap="wrap" columnGap={1}>
-      {joined}
+    <Box key="tabs" flexWrap="wrap" columnGap={2} justifyContent={columns >= 90 && left > 0 ? 'space-between' : 'flex-start'}>
+      <Box flexWrap="wrap" columnGap={2}>
+        {items}
+      </Box>
       {/* A Button draws no colour of its own: the yellow mark beside it says the review is waiting. */}
       {left > 0 && (
-        <Text key="review-mark" color="yellow">
-          ●
-        </Text>
+        <Box key="review-chip" flexWrap="nowrap" columnGap={1}>
+          <Text color="yellow">●</Text>
+          <Button key="review" hotkey="q" plain label={`복습 ${left}`} onPress={() => reviewNow($, cfg)} />
+        </Box>
       )}
-      {left > 0 && <Button key="review" hotkey="q" plain label={`복습 ${left}개`} onPress={() => reviewNow($, cfg)} />}
+    </Box>
+  )
+}
+
+/** The tab row as wide as it draws (▸ and ● counted two cells: some fonts draw them so), for the frame's budget. */
+function tabText(mode: LearnView, hasNote: boolean, left: number): string {
+  const names = VIEWS.map(one => (one === mode ? `▸▸ ${PANE_TAB_LABEL[one]}` : one === 'split' && !hasNote ? PANE_TAB_LABEL[one] : `${VIEWS.indexOf(one) + 1}: ${PANE_TAB_LABEL[one]}`))
+  return [...names, ...(left > 0 ? [`●● q: 복습 ${left}`] : [])].join('  ')
+}
+
+/**
+ * Under the tabs, in the note's own views (노트 · 바뀐 코드): which note, as `p: ◀ 3/3 n: ▶ · 05:12 · <요청>`; p and
+ * n only with more than one note (their names, 이전 노트 · 다음 노트, are what a screen reader says), and the request
+ * the note answers as its name, cut at the row's end. A note of a session gone by says so first.
+ */
+function contextRow($: EngineInterface, note: LearnNote, at: number, total: number, now: number, caps: PaneCaps, el: ElementTable) {
+  const { Box, Text, Button } = el
+  const request = note.prompt === '' ? '요청 없음' : note.prompt.replace(/\s+/g, ' ')
+  const tail = `${note.isPast ? '지난 세션 ' : ''}${when(note.at, now)} · ${request}`
+  if (total < 2) {
+    return (
+      <Box key="context">
+        <Text dimColor wrap="truncate-end" {...oneLine(caps)}>
+          {tail}
+        </Text>
+      </Box>
+    )
+  }
+  return (
+    <Box key="context" flexWrap="nowrap">
+      {caps.glyph ? (
+        <Button key="prev" hotkey="p" plain label="이전 노트" onPress={() => stepNote($, -1)}>
+          <Text>◀</Text>
+        </Button>
+      ) : (
+        <Button key="prev" hotkey="p" plain label="◀ 이전" onPress={() => stepNote($, -1)} />
+      )}
+      <Text>
+        {' '}
+        {at + 1}/{total}{' '}
+      </Text>
+      {caps.glyph ? (
+        <Button key="next" hotkey="n" plain label="다음 노트" onPress={() => stepNote($, 1)}>
+          <Text>▶</Text>
+        </Button>
+      ) : (
+        <Button key="next" hotkey="n" plain label="다음 ▶" onPress={() => stepNote($, 1)} />
+      )}
+      <Text dimColor wrap="truncate-end" {...oneLine(caps)}>
+        {' '}
+        · {tail}
+      </Text>
+    </Box>
+  )
+}
+
+/** Under the tabs in the concepts view: how many, the last seven days, the run of days and the week's quiz. */
+function conceptsContext(index: Readonly<Record<string, LearnConcept>>, now: number, stats: LearnStats, caps: PaneCaps, el: ElementTable) {
+  const { Box, Text } = el
+  const total = Object.keys(index).length
+  const graded = stats.week.right + stats.week.wrong
+  const parts = [
+    ...(total > 0 ? [`최근 7일 새로 ${progressOf(index, now).fresh}개`] : []),
+    ...(stats.streak > 0 ? [`${stats.streak}일째 연속`] : []),
+    ...(graded > 0 ? [`퀴즈 ${stats.week.right}/${graded}`] : []),
+  ]
+  return (
+    <Box key="context">
+      <Text wrap="truncate-end" {...oneLine(caps)}>
+        <Text bold>배운 개념 {total}개</Text>
+        {parts.length > 0 && <Text dimColor> · {parts.join(' · ')}</Text>}
+      </Text>
+    </Box>
+  )
+}
+
+/**
+ * Under the tabs in the quiz view: which quiz and how far, each question's mark in its colour (○ still to grade);
+ * its day only when it is not today's. Before one: what today's review holds.
+ */
+function quizContext(current: Quiz | null, review: { due: number }, now: number, caps: PaneCaps, el: ElementTable) {
+  const { Box, Text } = el
+  const items = current?.items ?? []
+  const title = isTeamOnlyQuiz(items) ? '팀 용어 퀴즈' : '복습 퀴즈'
+  if (!current || items.length === 0) {
+    return (
+      <Box key="context">
+        <Text wrap="truncate-end" {...oneLine(caps)}>
+          <Text bold>{title}</Text>
+          {review.due > 0 && <Text dimColor> · 오늘 복습할 개념 {review.due}개</Text>}
+        </Text>
+      </Box>
+    )
+  }
+  const graded = items.filter(item => item.result !== undefined).length
+  const day = stamp(current.at).day === stamp(now).day ? '' : ` · ${when(current.at, now)}`
+  return (
+    <Box key="context">
+      <Text wrap="truncate-end" {...oneLine(caps)}>
+        <Text bold>{title}</Text>
+        <Text dimColor>
+          {' '}
+          · {graded}/{items.length} 채점{day}{' '}
+        </Text>
+        {items.map((item, i) => (
+          <Text
+            key={`mark-${i}`}
+            color={item.result === undefined ? undefined : item.result === 'right' ? 'green' : isPartly(item) ? 'yellow' : 'red'}
+            dimColor={item.result === undefined}
+          >
+            {' '}
+            {item.result === undefined ? '○' : resultMark(item).slice(0, 1)}
+          </Text>
+        ))}
+      </Text>
+    </Box>
+  )
+}
+
+/**
+ * While a turn changes files: one line, cyan ● for Claude at work, and that a note follows unless the turn's end
+ * will write none. Docked, how many files; inline, their names when the whole line fits the pane, else how many.
+ */
+function liveLine(running: LearnLive, isDock: boolean, isAutoNote: boolean, columns: number, el: ElementTable) {
+  const { Box, Text } = el
+  const count = running.changes.length + running.dropped.length + running.unlisted
+  const tail = isAutoNote ? ' · 끝나면 노트를 씁니다' : ''
+  const names = running.changes.slice(0, 3).map(change => baseName(change.file))
+  const named = `● 작업 중 · ${names.join(', ')}${count > names.length ? ' …' : ''}${tail}`
+  const what = !isDock && cellWidth(named) <= columns ? `${names.join(', ')}${count > names.length ? ' …' : ''}` : `파일 ${count}개`
+  return (
+    <Box key="live">
+      <Text wrap="truncate-end">
+        <Text color="cyan">●</Text> 작업 중 · {what}
+        {tail}
+      </Text>
+    </Box>
+  )
+}
+
+/** The files the running turn has changed so far, at most four, dim: under its line, or at the top of a framed body. */
+function liveFileList(running: LearnLive, el: ElementTable) {
+  const { Box, Text } = el
+  return (
+    <Box key="live-files" flexDirection="column" marginBottom={1}>
+      <Text dimColor>작업 중인 파일</Text>
+      {running.changes.slice(0, 4).map(change => (
+        <Text key={`live-${change.path}`} dimColor wrap="truncate-start">
+          {'  '}
+          {shortPath(change.file)} +{change.added} −{change.removed}
+        </Text>
+      ))}
+    </Box>
+  )
+}
+
+/**
+ * The note view with no note in this folder yet: what to ask Claude for, an example to say as it is, and, with
+ * concepts learned elsewhere or this repository's team terms, what is here to practise. Before any of them (no tab
+ * row then) the title first; with them the context row says it.
+ */
+function welcomeView(canQuiz: boolean, conceptCount: number, rules: TeamFile | undefined, team: TeamProgress | undefined, left: number, el: ElementTable) {
+  const { Box, Text } = el
+  const have = [...(conceptCount > 0 ? [`전에 배운 개념 ${conceptCount}개`] : []), ...(team ? [`팀 용어 ${team.total}개`] : [])]
+  return (
+    <Box flexDirection="column">
+      {!canQuiz && <Text bold>아직 학습 노트가 없습니다</Text>}
+      <Text wrap="wrap">Claude에게 파일을 만들거나 고쳐 달라고 해 보세요.</Text>
+      <Text wrap="wrap">작업이 끝나면 무엇이 왜 바뀌었는지 여기에 정리합니다.</Text>
+      <Box flexDirection="column" marginTop={canQuiz ? 0 : 1}>
+        <Text dimColor>이렇게 말해 보세요</Text>
+        <Text color="cyan" wrap="wrap">
+          {'  '}hello.js에 이름을 받아 인사하는 함수를 만들어 줘
+        </Text>
+      </Box>
+      {(canQuiz || rules) && (
+        <Box flexDirection="column" marginTop={1}>
+          {canQuiz && have.length > 0 && <Text dimColor>{have.join(' · ')}</Text>}
+          {rules && (
+            <Text dimColor wrap="wrap">
+              {team ? teamPracticeText(team.total, team.unmet.length, team.way).replace(team.way, PANE_WAY[team.way]) : teamText(rules)}
+            </Text>
+          )}
+          {left === 0 && conceptCount > 0 && <Text dimColor>퀴즈 탭에서 배운 개념으로 연습할 수 있습니다</Text>}
+        </Box>
+      )}
+    </Box>
+  )
+}
+
+/** A note's w while it is still to write, by its state (none while it is being written, nor once written). */
+function writeLabelOf(note: LearnNote, isBusy: boolean): string | undefined {
+  if (note.status === 'ready') return undefined
+  if (isRetryArmed(note)) return '지금 쓰기'
+  if (isBusy) return undefined
+  if (note.status === 'writing' || note.status === 'failed') return '다시 쓰기'
+  if (note.skip === 'format') return '그래도 쓰기'
+  return '노트 쓰기'
+}
+
+/** What was kept out of the note (files left out, secrets masked), dim at its end: none of their code is in it. */
+function withheldLine(note: LearnNote, el: ElementTable) {
+  const { Box, Text } = el
+  const withheld = note.withheld ?? []
+  const redacted = note.changes.reduce((sum, c) => sum + (c.redacted ?? 0), 0)
+  if (withheld.length === 0 && redacted === 0) return null
+  return (
+    <Box marginTop={1}>
+      <Text dimColor wrap="wrap">
+        {[withheld.length > 0 ? `노트에서 뺀 파일 ${withheld.length}개` : '', redacted > 0 ? `비밀값 ${redacted}곳 가림` : ''].filter(part => part !== '').join(' · ')}
+      </Text>
+    </Box>
+  )
+}
+
+/**
+ * The key line, the footer's last row on the terminal alone (1.14.0, one line in one place): how the keys reach the
+ * pane while the prompt has them; Tab and Esc while the ring is in a field (its own submit label says what Enter
+ * does); i to the view's field (a real Button) and Esc while the ring is on a Button or on nothing. Every line next
+ * to letter keys says they need the English input mode.
+ */
+function keyLine(
+  $: EngineInterface,
+  isTerminal: boolean,
+  isFocused: boolean,
+  ringNow: RingState,
+  isAnswering: boolean,
+  field: { key: string; button: string; label: string } | undefined,
+  el: ElementTable,
+): FooterPart | null {
+  const { Box, Text, Button } = el
+  if (!isTerminal) return null
+  const said = (text: string): FooterPart => ({
+    text,
+    node: (
+      <Box key="key-line">
+        <Text dimColor wrap="wrap">
+          {text}
+        </Text>
+      </Box>
+    ),
+  })
+  if (!isFocused) return said(isAnswering ? 'ctrl+x tab: 답 칸으로' : `ctrl+x tab: 패널로 이동${KEYS_ENGLISH}`)
+  if (ringNow === 'field') return said('Tab: 버튼으로 · Esc: 대화로')
+  if (!field) return said(`Esc: 대화로 돌아가기${KEYS_ENGLISH}`)
+  return {
+    text: `i: ${field.label} · Esc: 대화로${KEYS_ENGLISH}`,
+    node: (
+      <Box key="key-line" flexWrap="wrap">
+        <Button key={field.button} hotkey="i" plain label={field.label} onPress={() => void $.ui.focus({ requestId: PANE, key: field.key }).catch(() => undefined)} />
+        <Text dimColor>
+          {' '}
+          · Esc: 대화로{KEYS_ENGLISH}
+        </Text>
+      </Box>
+    ),
+  }
+}
+
+/** The key line's end wherever it sits next to letter keys: a Korean input mode sends `ㅂ` for `q`, which no hotkey matches. */
+const KEYS_ENGLISH = ' · 글자 키는 영문으로'
+
+/** The Buttons and fields a drawing holds by key, and whether one field takes the ring by itself (ringState). */
+function keysIn(nodes: readonly unknown[]): { buttons: Set<string>; inputs: Set<string>; isAutoInput: boolean } {
+  const out = { buttons: new Set<string>(), inputs: new Set<string>(), isAutoInput: false }
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (!isRecord(node)) return
+    const props = isRecord(node.props) ? node.props : {}
+    const key = typeof props.key === 'string' ? props.key : undefined
+    if (node.type === 'Button' && key !== undefined) out.buttons.add(key)
+    if (node.type === 'Input' && key !== undefined) {
+      out.inputs.add(key)
+      if (props.autoFocus === true) out.isAutoInput = true
+    }
+    walk(node.children)
+  }
+  walk(nodes)
+  return out
+}
+
+/** The pane minimized on the desktop app (placement `widget`): one line, how many notes and today's review. */
+function glanceText(notes: number, isWorking: boolean, left: number): string {
+  return [TITLE, ...(isWorking ? ['작업 중'] : []), ...(notes > 0 ? [`노트 ${notes}개`] : []), ...(left > 0 ? [`복습 ${left}개`] : [])].join(' · ')
+}
+
+/**
+ * The 바뀐 코드 view: how many files and lines first, with what was kept out of the note; the note's own lines on
+ * what changed; then each file's changed spots, 전 then 후.
+ */
+function splitBody(note: LearnNote, el: ElementTable) {
+  const { Box, Text } = el
+  const totalAdded = note.changes.reduce((sum, c) => sum + c.added, 0)
+  const totalRemoved = note.changes.reduce((sum, c) => sum + c.removed, 0)
+  const fileCount = note.changes.length + note.moreFiles
+  const withheld = note.withheld ?? []
+  const redacted = note.changes.reduce((sum, c) => sum + (c.redacted ?? 0), 0)
+  // Above the code, the note's own words on what the change does differently.
+  const summary = note.status === 'ready' ? changeSection(note.text) : undefined
+  return (
+    <Box flexDirection="column">
+      <Text dimColor wrap="wrap">
+        {[`파일 ${fileCount}개 · +${totalAdded} −${totalRemoved}`, ...(withheld.length > 0 ? [`노트에서 뺀 파일 ${withheld.length}개`] : []), ...(redacted > 0 ? [`비밀값 ${redacted}곳 가림`] : [])].join(' · ')}
+      </Text>
+      {summary && (
+        <Box flexDirection="column" marginTop={1} marginBottom={1}>
+          {changeItems(summary.items, el)}
+        </Box>
+      )}
+      <Text dimColor wrap="wrap">
+        바뀐 줄은 −·+로, 그 줄에서 바뀐 낱말은 굵게 표시합니다
+      </Text>
+      {note.changes.map(change => (
+        <Box key={`file-${change.path}`} flexDirection="column" marginTop={1}>
+          <Text bold wrap="truncate-start">
+            {change.file}
+          </Text>
+          <Text dimColor>
+            {kindText(change.kind)} · +{change.added} −{change.removed}
+            {change.isCut && change.diff !== '' ? ' · 길어서 앞부분만' : ''}
+          </Text>
+          {change.diff === '' ? <Text dimColor>(파일이 커서 바뀐 곳을 만들지 못했습니다)</Text> : splitView(change, el)}
+        </Box>
+      ))}
+      {note.moreFiles > 0 && (
+        <Box marginTop={1}>
+          <Text dimColor>그 밖에 파일 {note.moreFiles}개 (너무 많아 생략)</Text>
+        </Box>
+      )}
+      {withheld.length > 0 && (
+        <Box marginTop={1}>
+          <Text dimColor wrap="wrap">
+            노트에서 뺀 파일: {withheldText(withheld)}
+          </Text>
+        </Box>
+      )}
     </Box>
   )
 }
@@ -6371,26 +6773,22 @@ function fieldOf(el: ElementTable, surface: RenderSurface): ElementConstructor<I
 }
 
 /**
- * Under a written note, what to do with it: its practice (t, 1.7.0: a line of
- * its code changed in a field below, the file left as it is; where no field is
- * drawn, a shows its example), the note explained again in plainer words under
- * it, the note kept (e), its code followed step by step on one example (r), a
- * question about it (i, the field below), and last and dim the note copied for
- * a mentor (c) and written again (w); then the latest questions and their
- * answers, the question field, and last the practice once opened or tried (its
- * field the ring's last stop, see drillView's Tab line). A note with no
- * practice (one before 1.7.0, a change with no line to change) has no t: q
- * goes over its concepts with the rest. While r's walk-through ends on an open
- * 생각해 보기 (1.8.0, openThink at `now`) and no answer is being written, a dim
- * line under it says where to answer, by surface and by where the keys are,
- * and the field's placeholder says an answer goes there too; a question typed
- * while it was open is headed `이어서`.
+ * What to do with a written note, split between the body and the footer (1.14.0). In the footer, the question
+ * field first (why its last question has no answer right above it) and its row of keys right under it, so the
+ * first Tab from the field lands on them: its practice (t, 1.7.0: a line of its code changed in a field, the file
+ * left as it is; where no field is drawn, a shows its example), the note explained again in plainer words (e), its
+ * code followed step by step on one example (r). In the body, under the note: the latest questions and their
+ * answers, the practice once opened or tried, and last, dim, the note copied for a mentor (c) and written again (w).
+ * A note with no practice (one before 1.7.0, a change with no line to change) has no t: q goes over its
+ * concepts with the rest. While r's walk-through ends on an open 생각해 보기 (1.8.0, openThink at `now`) and no
+ * answer is being written, a dim line under it says the field takes an answer too, as its placeholder does; a
+ * question typed while it was open is headed `이어서`. `field`: the question field's key while it is drawn, for the
+ * key line's i.
  */
 function noteTools(
   $: EngineInterface,
   cfg: Config,
   note: LearnNote,
-  writeLabel: string,
   ask: LearnAskRun,
   el: ElementTable,
   surface: RenderSurface,
@@ -6398,7 +6796,7 @@ function noteTools(
   practice: LearnDrillRun,
   isFocused: boolean,
   now: number,
-) {
+): { body: JSX.Element; footer: FooterPart[]; field: string | undefined; isThink: boolean } {
   const { Box, Text, Button, Markdown } = el
   // The mobile app draws no text field yet: there a question goes through /learn ask.
   const Input = fieldOf(el, surface)
@@ -6406,31 +6804,10 @@ function noteTools(
   const isPractice = drill !== undefined && (practice.open === note.id || note.drill !== undefined)
   const think = ask.isAsking ? undefined : openThink(note.asks, now, build.isThinkAsked, build.isThinkAsked)
   if (think) shutThinkLater($, note.asks!.at(-1)!.at, now)
-  const thinkHint = !Input ? THINK_HINT_ELSEWHERE : surface !== 'terminal' ? THINK_HINT_CLICK : isFocused ? THINK_HINT_FOCUSED : THINK_HINT_KEYS
-  return (
-    <Box flexDirection="column" marginTop={1}>
-      <Box flexWrap="wrap" columnGap={2}>
-        <Text dimColor>이 노트로</Text>
-        {drill && Input && <Button key="note-drill" hotkey="t" plain label="직접 해 보기" onPress={() => void openDrill($, note.id)} />}
-        {/* Where no field is drawn, a before the practice is over; once graded, a stands under its grade (drillView). */}
-        {drill && !Input && !isDrillOver(note.drill) && (
-          <Button key="note-drill-answer" hotkey="a" plain label="예시 답" onPress={press => void showDrillAnswer($, cfg, note.id, press.surface)} />
-        )}
-        <Button
-          key="easier"
-          hotkey="e"
-          plain
-          dimColor={ask.isAsking}
-          label={EASIER_LABEL}
-          onPress={() => void askInPane($, cfg, note.id, EASIER_QUESTION, EASIER_LABEL, 'beginner')}
-        />
-        <Button key="trace" hotkey="r" plain dimColor={ask.isAsking} label={TRACE_LABEL} onPress={() => void askInPane($, cfg, note.id, traceQuestion(build.isThinkAsked), TRACE_LABEL)} />
-        {Input && (
-          <Button key="ask-type" hotkey="i" plain label="질문하기" onPress={() => void $.ui.focus({ requestId: PANE, key: fieldKey }).catch(() => undefined)} />
-        )}
-        <Button key="share" hotkey="c" plain dimColor label="복사" onPress={press => void shareNote($, cfg, note.id, press.surface)} />
-        <Button key="write" hotkey="w" plain dimColor label={writeLabel} onPress={() => void writeNote($, cfg, note.id, { isRewrite: note.savedAs !== null })} />
-      </Box>
+  const thinkHint = Input ? THINK_HINT_FIELD : THINK_HINT_ELSEWHERE
+  const isMobileAnswer = drill !== undefined && !Input && !isDrillOver(note.drill)
+  const body = (
+    <Box flexDirection="column">
       {(note.asks ?? [])
         .map((one, i, all) => ({ one, key: askedKey(note.id, all, i), isFollow: isThinkFollow(all, i, build.isThinkAsked, build.isThinkAsked), isLast: i === all.length - 1 }))
         .slice(-2)
@@ -6447,30 +6824,70 @@ function noteTools(
             )}
           </Box>
         ))}
-      {ask.isAsking ? (
-        <Text color="cyan">답을 쓰는 중입니다…</Text>
-      ) : Input ? (
-        <Input
-          key={fieldKey}
-          label="질문"
-          placeholder={think ? THINK_PLACEHOLDER : ASK_PLACEHOLDER}
-          submitLabel="묻기"
-          value={ask.draft ?? ''}
-          onSubmit={value => void askInPane($, cfg, note.id, value)}
-        />
-      ) : null}
-      {ask.error !== null && (
+      {/* Before the dim row: Tab from the practice's field lands on c, never in the question field below, where a number typed would be a question. */}
+      {isPractice && drillView($, cfg, note, drill, practice, isFocused, el, surface)}
+      <Box flexWrap="wrap" columnGap={2} marginTop={1}>
+        <Button key="share" hotkey="c" plain dimColor label="복사" onPress={press => void shareNote($, cfg, note.id, press.surface)} />
+        <Button key="write" hotkey="w" plain dimColor label="다시 쓰기" onPress={() => void writeNote($, cfg, note.id, { isRewrite: note.savedAs !== null })} />
+      </Box>
+    </Box>
+  )
+  const footer: FooterPart[] = []
+  if (ask.error !== null) {
+    footer.push({
+      text: ask.error,
+      node: (
         <Box key={askErrorKey(note.id)}>
           <Text color="red" wrap="wrap">
             {ask.error}
           </Text>
         </Box>
-      )}
-      {/* Last, so Tab from its field goes where its line says: before a try back round to the row of keys (p, n,
-          1~4), after one to a, never into the question field, where a number typed would be a question. */}
-      {isPractice && drillView($, cfg, note, drill, practice, isFocused, el, surface)}
-    </Box>
-  )
+      ),
+    })
+  }
+  if (ask.isAsking) {
+    footer.push({
+      text: '답을 쓰는 중입니다…',
+      node: (
+        <Text key="asking" color="cyan">
+          답을 쓰는 중입니다…
+        </Text>
+      ),
+    })
+  } else if (Input) {
+    const placeholder = think ? THINK_PLACEHOLDER : ASK_PLACEHOLDER
+    footer.push({
+      text: `질문: ${ask.draft ?? placeholder} ⏎ 묻기`,
+      isField: true,
+      node: <Input key={fieldKey} label="질문" placeholder={placeholder} submitLabel="묻기" value={ask.draft ?? ''} onSubmit={value => void askInPane($, cfg, note.id, value)} />,
+    })
+  }
+  const actions = [
+    ...(drill && Input ? ['t: 직접 해 보기'] : []),
+    ...(isMobileAnswer ? ['a: 예시 답'] : []),
+    `e: ${EASIER_LABEL}`,
+    `r: ${TRACE_LABEL}`,
+  ]
+  footer.push({
+    text: actions.join('  '),
+    node: (
+      <Box key="note-actions" flexWrap="wrap" columnGap={2}>
+        {drill && Input && <Button key="note-drill" hotkey="t" plain label="직접 해 보기" onPress={() => void openDrill($, note.id)} />}
+        {/* Where no field is drawn, a before the practice is over; once graded, a stands under its grade (drillView). */}
+        {isMobileAnswer && <Button key="note-drill-answer" hotkey="a" plain label="예시 답" onPress={press => void showDrillAnswer($, cfg, note.id, press.surface)} />}
+        <Button
+          key="easier"
+          hotkey="e"
+          plain
+          dimColor={ask.isAsking}
+          label={EASIER_LABEL}
+          onPress={() => void askInPane($, cfg, note.id, EASIER_QUESTION, EASIER_LABEL, 'beginner')}
+        />
+        <Button key="trace" hotkey="r" plain dimColor={ask.isAsking} label={TRACE_LABEL} onPress={() => void askInPane($, cfg, note.id, traceQuestion(build.isThinkAsked), TRACE_LABEL)} />
+      </Box>
+    ),
+  })
+  return { body, footer, field: !ask.isAsking && Input ? fieldKey : undefined, isThink: think !== undefined }
 }
 
 /**
@@ -6516,17 +6933,11 @@ function drillView($: EngineInterface, cfg: Config, note: LearnNote, drill: Dril
         </Box>
       )}
       {/* Over the field, not under it (1.7.1): the pane scrolls to the field that holds the keys, so a line under a field
-          on its bottom row is cut off, and these say what Enter did and which input mode the code needs. */}
+          on its bottom row is cut off, and these say what Enter did and which input mode the code needs (the field's own
+          submit label says what Enter does; how to reach the buttons is the key line's, 1.14.0). */}
       {notice && (
         <Text color={notice.isError ? 'red' : 'yellow'} wrap="wrap">
           {notice.text}
-        </Text>
-      )}
-      {Input && !isOver && !isChecking && (
-        <Text dimColor wrap="wrap">
-          {/* While the field holds the keys every letter and number is typed into it: how to reach the buttons. Not
-              holding them, the terminal's pane says how the keys get to the field (it takes them first, autoFocus). */}
-          {`${first ? 'Enter: 다시 확인' : 'Enter: 확인'} · 코드는 영문 상태에서${isFocused ? ` · Tab: 버튼으로 (${first ? 'a 예시 답' : '1~4 보기'})` : surface === 'terminal' ? DRILL_KEYS_TAIL : ''}`}
         </Text>
       )}
       {Input && !isOver && isChecking && <Text color="cyan">확인하는 중입니다…</Text>}
@@ -6589,35 +7000,6 @@ function drillView($: EngineInterface, cfg: Config, note: LearnNote, drill: Dril
   )
 }
 
-/** What the running turn has changed so far: a list where the pane is docked, one line inline. */
-function liveView(running: LearnLive, isDock: boolean, isAutoNote: boolean, el: ElementTable) {
-  const { Box, Text } = el
-  const count = running.changes.length + running.dropped.length + running.unlisted
-  const tail = isAutoNote ? ' · 턴이 끝나면 노트를 씁니다' : ''
-  if (!isDock) {
-    const names = running.changes.slice(0, 3).map(change => baseName(change.file))
-    return (
-      <Text color="yellow" wrap="truncate-end">
-        ● 작업 중: 파일 {count}개 ({names.join(', ')}
-        {count > 3 ? ' …' : ''}){tail}
-      </Text>
-    )
-  }
-  return (
-    <Box key="live" flexDirection="column" marginBottom={1}>
-      <Text color="yellow">
-        ● 작업 중: 파일 {count}개{tail}
-      </Text>
-      {running.changes.slice(0, 4).map(change => (
-        <Text dimColor wrap="truncate-start">
-          {'  '}
-          {shortPath(change.file)} +{change.added} −{change.removed}
-        </Text>
-      ))}
-    </Box>
-  )
-}
-
 /**
  * A note as written, its "무엇이 바뀌었나" drawn as 전 / 후 / 예 lines in the
  * before/after view's colours when the note has them in that shape, and its
@@ -6647,24 +7029,47 @@ function noteBody(note: LearnNote, isBusy: boolean, off: string, el: ElementTabl
       </Box>
     )
   }
+  // Not written yet (1.14.0): one line on what happened, its one button in the footer; the line names no key.
+  const Progress = el.Progress as ElementConstructor<ProgressProps> | undefined
+  const going = (label: string) => (Progress ? <Progress label={label} color="cyan" /> : <Text color="cyan">{label}…</Text>)
   // The wait first: the write that set it, still under way while the pane redraws, is no call being made.
   if (note.status === 'writing' && isRetryArmed(note)) {
     return (
       <Text color="yellow" wrap="wrap">
-        {retryText(note.retry!.why)}
+        {retryText(note.retry!.why, undefined, false)}
       </Text>
     )
   }
-  if (note.status === 'writing' && isBusy && resuming.has(note.id)) return <Text color="cyan">다시 불러온 뒤 이어서 씁니다…</Text>
-  if (note.status === 'writing' && isBusy) return <Text color="cyan">노트를 쓰는 중입니다…</Text>
-  if (note.status === 'writing') return <Text color="yellow">노트를 쓰다 멈췄습니다 · w로 다시 쓰기</Text>
-  if (note.status === 'failed') return <Text color="red">노트를 쓰지 못했습니다: {note.text}</Text>
-  if (note.skip === 'limit' || note.skip === 'quota') return <Text color="yellow" wrap="wrap">{off}</Text>
+  if (note.status === 'writing' && isBusy && resuming.has(note.id)) return going('다시 불러와 이어서 씁니다')
+  if (note.status === 'writing' && isBusy) return going('노트를 쓰는 중입니다')
+  if (note.status === 'writing') return <Text color="yellow">노트를 쓰다 멈췄습니다</Text>
+  if (note.status === 'failed') {
+    return (
+      <Text color="red" wrap="wrap">
+        노트를 쓰지 못했습니다: {paneFailText(note.text)}
+      </Text>
+    )
+  }
+  // Passed over (automatic notes off, only spacing changed, a limit): the code itself is there to read meanwhile.
   return (
-    <Text dimColor wrap="wrap">
-      {off}
-    </Text>
+    <Box flexDirection="column">
+      <Text dimColor wrap="wrap">
+        {off}
+      </Text>
+      <Text dimColor wrap="wrap">
+        바뀐 코드 탭은 지금 볼 수 있습니다
+      </Text>
+    </Box>
   )
+}
+
+/**
+ * A failed note's cause as the pane says it (1.14.0): noteFailText's words as kept with the note, w's part left to
+ * the footer's button, so `서버가 붐빕니다 · w로 다시 쓰기` reads `서버가 붐빕니다` and `잠시 뒤 w로 다시 쓰기` reads
+ * `잠시 뒤 다시 쓰기`.
+ */
+function paneFailText(text: string): string {
+  return text.replace(/ · w로 다시 쓰기$/, '').replace(/w로 다시 쓰기$/, '다시 쓰기')
 }
 
 /** True while this load writes the note, or is about to: its call made, a turn's end or a reload's take-up about to make it. */
@@ -6684,15 +7089,16 @@ function isRetryArmed(note: LearnNote): boolean {
  * Why a note was not written by itself, as the pane says it: only spaces and
  * line breaks changed, the day's limit was reached (today's limit named), the
  * account's window was nearly used up (which), or automatic notes are off.
+ * `withKey` false: the pane's line (1.14.0), w left to the footer's button.
  */
-function offText(note: LearnNote, cfg: Config, now: number): string {
-  if (note.skip === 'format') return '띄어쓰기·줄바꿈만 바뀌어 노트를 쓰지 않았습니다 · w로 쓰기'
-  if (note.skip === 'quota') return `${quotaWhy(note.quota)} · w를 누르면 씁니다`
+function offText(note: LearnNote, cfg: Config, now: number, withKey = true): string {
+  if (note.skip === 'format') return withKey ? '띄어쓰기·줄바꿈만 바뀌어 노트를 쓰지 않았습니다 · w로 쓰기' : '띄어쓰기·줄바꿈만 바뀌었습니다'
+  if (note.skip === 'quota') return withKey ? `${quotaWhy(note.quota)} · w를 누르면 씁니다` : quotaWhy(note.quota)
   if (note.skip === 'limit') {
-    if (stamp(note.at).day !== stamp(now).day) return '그날 자동 노트 한도에 닿아 노트를 쓰지 않았습니다 · w를 누르면 씁니다'
-    return `오늘 자동 노트 한도${cfg.dailyAutoNotes > 0 ? `(${cfg.dailyAutoNotes}개)` : ''}에 닿았습니다 · w를 누르면 씁니다`
+    if (stamp(note.at).day !== stamp(now).day) return withKey ? '그날 자동 노트 한도에 닿아 노트를 쓰지 않았습니다 · w를 누르면 씁니다' : '그날 자동 노트 한도에 닿았습니다'
+    return `오늘 자동 노트 한도${cfg.dailyAutoNotes > 0 ? `(${cfg.dailyAutoNotes}개)` : ''}에 닿았습니다${withKey ? ' · w를 누르면 씁니다' : ''}`
   }
-  return '자동 노트가 꺼져 있습니다. w로 노트를 쓰거나 2로 전/후 코드를 보세요.'
+  return withKey ? '자동 노트가 꺼져 있습니다. w로 노트를 쓰거나 2로 전/후 코드를 보세요.' : '자동 노트가 꺼져 있습니다'
 }
 
 const ITEM_MARK: Record<ChangeItem['kind'], { mark: string; color?: string }> = {
@@ -6861,8 +7267,8 @@ function conceptLine(
       )}
       {slipped !== undefined && (
         <Text wrap="wrap">
-          <Text color="yellow">지난번 헷갈린 개념</Text>
-          <Text dimColor> {slipped} · 복습 퀴즈에서 다시 묻습니다</Text>
+          <Text color="yellow">지난번 헷갈린 개념:</Text>
+          <Text dimColor> {slipped} · 퀴즈에서 다시 묻습니다</Text>
         </Text>
       )}
     </Box>
@@ -7467,6 +7873,40 @@ const DUE_SLIP_CELLS = 56
 type TeamProgress = { total: number; unmet: readonly TeamTerm[]; way: TeamWay }
 
 /**
+ * The concepts view's review (1.14.0): `오늘 복습할 개념 N개` bold by a yellow ●, the first few on one line, and the
+ * first slip still open among them (1.7.0) on one more; q is the chip by the tabs. Today's part done: one green line.
+ */
+function dueBlock(queue: readonly RankedConcept[], due: number, left: number, slipRecord: Readonly<Record<string, LearnSlip>>, el: ElementTable) {
+  const { Box, Text } = el
+  if (left === 0) {
+    return (
+      <Box flexDirection="column" marginTop={1}>
+        <Text color="green">✓ 오늘 몫은 마쳤습니다</Text>
+      </Box>
+    )
+  }
+  const slipped = queue.map(one => ({ one, slip: openSlip(slipRecord, one.key) })).find(({ slip }) => slip !== undefined && slip.what !== '')
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      <Text wrap="wrap">
+        <Text color="yellow">● </Text>
+        <Text bold>오늘 복습할 개념 {due}개</Text>
+      </Text>
+      <Text dimColor wrap="wrap">
+        {queue.map(one => one.name).join(' · ')}
+        {due > queue.length ? ` · 그 밖에 ${due - queue.length}개` : ''}
+      </Text>
+      {slipped && (
+        <Text dimColor wrap="truncate-end">
+          {'  '}
+          {cutCells(`${slipped.one.name} 헷갈린 점: ${slipped.slip!.what}`, DUE_SLIP_CELLS)}
+        </Text>
+      )}
+    </Box>
+  )
+}
+
+/**
  * Every concept the notes have taught: one head line of how many and this
  * week's progress, this repository's team terms met of all (`team`, 1.7.0 D6),
  * the ones worth a second look (q while today's review has questions `left`),
@@ -7495,7 +7935,7 @@ function conceptsView(
     <Box flexDirection="column">
       <Text wrap="truncate-end" dimColor={team.unmet.length === 0}>
         {teamMetText(team.total, team.unmet.length)}
-        {team.unmet.length > 0 && <Text dimColor> · {team.way}</Text>}
+        {team.unmet.length > 0 && <Text dimColor> · {PANE_WAY[team.way]}</Text>}
       </Text>
       {team.unmet.length > 0 && (
         <Text dimColor wrap="truncate-end">
@@ -7556,32 +7996,9 @@ function conceptsView(
   }
   return (
     <Box flexDirection="column">
-      <Text wrap="wrap">
-        <Text bold>배운 개념 {total}개</Text>
-        <Text dimColor> · {[`최근 7일 새로 ${fresh}`, ...progressParts(stats)].join(' · ')}</Text>
-      </Text>
+      {/* How many and the week's progress are the context row's (conceptsContext, 1.14.0). */}
       {teamLines}
-      {queue.length > 0 && (
-        <Box flexDirection="column" marginTop={1}>
-          <Text color="yellow" wrap="wrap">
-            복습할 개념 {due.length}개{' '}
-            <Text dimColor>· 틀린 것 먼저, 잊을 때쯤 다시 나옵니다 · {left > 0 ? 'q로 복습' : '오늘 몫은 마쳤습니다 · 4로 퀴즈'}</Text>
-          </Text>
-          {queue.map(one => {
-            // What the learner got wrong on it, where a quiz found a slip still open (1.7.0); its date is in /learn 기록.
-            const slip = openSlip(slipRecord, one.key)
-            return (
-              <Text key={`due-${one.key}`} dimColor wrap="truncate-end">
-                {'  '}
-                {slip && slip.what !== ''
-                  ? cutCells(`${one.name} · 헷갈린 점: ${slip.what}`, DUE_SLIP_CELLS)
-                  : `${one.name} · ${isMissed(one) ? `퀴즈 틀림 ${when(one.missedAt ?? now, now)}` : dueText(one, now)}`}
-              </Text>
-            )
-          })}
-          {due.length > queue.length && <Text dimColor>{'  '}그 밖에 {due.length - queue.length}개</Text>}
-        </Box>
-      )}
+      {queue.length > 0 && dueBlock(queue, due.length, left, slipRecord, el)}
       {ranked.length > 0 && (
         <Box marginTop={1}>
           <Text dimColor>모든 개념 · 여러 번 만난 순</Text>
@@ -7651,15 +8068,7 @@ function quizView(
   const isTaughtOpen = opened !== -1 && taughtOf(items[opened]!) !== undefined
   return (
     <Box flexDirection="column">
-      <Text bold wrap="truncate-end">
-        {isTeamOnlyQuiz(items) ? '팀 용어 퀴즈' : '복습 퀴즈'}
-        {current && items.length > 0 && (
-          <Text dimColor>
-            {' '}
-            · {when(current.at, now)} · {items.length}문제 중 {graded.length}개 채점
-          </Text>
-        )}
-      </Text>
+      {/* Its title, how far and its day are the context row's (quizContext, 1.14.0). */}
       {hasConcepts && !run.isMaking && (run.checking ?? null) === null && (
         <Box>
           <Button key="quiz-new" hotkey="s" plain label={current ? '새 문제 받기' : '퀴즈 시작'} onPress={() => void pressNew($, cfg)} />
@@ -7825,18 +8234,10 @@ function quizView(
                   />
                 )}
                 <Box flexWrap="wrap" columnGap={2}>
-                  {Input && (
-                    <Button key="quiz-type" hotkey="i" plain label="답 적기" onPress={() => void $.ui.focus({ requestId: PANE, key: `${fieldKey(i)}-again` }).catch(() => undefined)} />
-                  )}
                   <Button key="quiz-answer" hotkey="a" plain label="정답 보기" onPress={() => answerInPane($, cfg, i)} />
                   {!isBlankAnswer(first.mine) && <Button key="quiz-flip" hotkey="f" plain dimColor label="맞았는데요" onPress={() => flipGrade($, cfg, i)} />}
                   {!Input && <Text dimColor>한 번 더: /learn 퀴즈 {i + 1} 새 답</Text>}
                 </Box>
-                {Input && isFocused && (
-                  <Text dimColor wrap="wrap">
-                    Enter: 다시 채점 · Tab: 버튼으로 ({['a 정답', ...(isBlankAnswer(first.mine) ? [] : ['f 맞았는데요'])].join(' · ')})
-                  </Text>
-                )}
               </Box>
             ) : (
               <Box flexDirection="column" marginTop={1}>
@@ -7845,40 +8246,18 @@ function quizView(
                     key={fieldKey(i)}
                     autoFocus
                     label="내 답"
-                    placeholder="답을 적고 Enter"
+                    placeholder="답 또는 모르겠어요"
                     submitLabel="채점받기"
                     value={draft}
                     onSubmit={value => void checkAnswer($, cfg, i, value)}
                   />
                 )}
                 <Box flexWrap="wrap" columnGap={2}>
-                  {Input && (
-                    <Button key="quiz-type" hotkey="i" plain label="답 적기" onPress={() => void $.ui.focus({ requestId: PANE, key: fieldKey(i) }).catch(() => undefined)} />
-                  )}
                   {item.hint !== undefined && item.isHinted !== true && <Button key="quiz-hint" hotkey="h" plain label="힌트" onPress={() => showHint($, i)} />}
                   {/* Before one try the answer is only for grading by hand: where no field is drawn, or a grade did not come back. */}
                   {(!Input || isUngraded) && <Button key="quiz-answer" hotkey="a" plain label="정답 보기" onPress={() => answerInPane($, cfg, i)} />}
                   {!Input && <Text dimColor>먼저 스스로 답해 보세요</Text>}
                 </Box>
-                {/* While the field holds the keys every letter is typed into it: how to reach the buttons. */}
-                {Input && isFocused && (
-                  <Text dimColor wrap="wrap">
-                    답 칸에서 Enter: 채점 · 모르면 '모르겠어요' · Tab: 버튼으로 (
-                    {[
-                      ...(item.hint !== undefined && item.isHinted !== true ? ['h 힌트'] : []),
-                      ...(isUngraded ? ['a 정답'] : []),
-                      ...(isTaughtOpen ? ['n 배운 노트'] : []),
-                      '1~4 보기',
-                    ].join(' · ')}
-                    )
-                  </Text>
-                )}
-                {/* Where no Tab line is drawn (the desktop app, VS Code, a pane without the keys), the way out still is. */}
-                {Input && !isFocused && (
-                  <Text dimColor wrap="wrap">
-                    모르면 '모르겠어요'라고 적고 Enter
-                  </Text>
-                )}
               </Box>
             )}
           </Box>
@@ -7919,10 +8298,10 @@ function helpLines(isThinkAsked: boolean): string {
     '',
     '- `/learn`: 패널 열기 · 패널의 키를 쓰려면 터미널은 `ctrl+x tab`(또는 패널 클릭), 데스크톱 앱은 패널 클릭, Esc로 대화로 돌아갑니다 (숫자 키는 한/영 상관없이, 글자 키는 영문 상태에서. 한글 상태면 `q`가 `ㅂ`으로 들어갑니다)',
     '- `/learn 복습`: 오늘 복습을 패널 퀴즈로 바로 시작 · 답 칸에 바로 적고 Enter (패널이 없는 화면에서는 대화창에 문제를 냅니다)',
-    '- 패널: `1` 노트 · `2` 전/후 · `3` 개념 모음 · `4` 퀴즈 · `q` 오늘 복습 바로 시작 · `p`·`n` 이전·다음 노트 · `w` 노트 쓰기, 다시 쓰기',
+    '- 패널: `1` 노트 · `2` 바뀐 코드 · `3` 개념 · `4` 퀴즈 · `q` 오늘 복습 바로 시작 · `p`·`n` 이전·다음 노트 · `w` 노트 쓰기, 다시 쓰기',
     // r's 생각해 보기 named only while r asks for it (isThinkAsked: IS_THINK_ASKED, or a harness's): 1.7.0's line otherwise.
-    `- 노트 아래: \`t\` 직접 해 보기(한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isThinkAsked ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문하기 · \`c\` 복사`,
-    '- 퀴즈(`4`): 답을 적고 Enter로 채점 · 틀리면 되묻기를 보고 한 번 더 (모르면 `모르겠어요`) · Tab으로 버튼에 가서 `h` 힌트 · `i` 답 적기 · `a` 정답(한 번 적은 뒤 · 첫 판정대로 매김) · `f` 채점 바꾸기 · `s` 새 문제(남은 문제가 있으면 두 번) · `n` 틀린 개념을 배운 노트 · 정답을 채점 전에 봤으면(입력칸이 없는 화면 · 채점 실패 · `/learn 퀴즈 정답`) `o`·`x`로 채점',
+    `- 노트 아래: \`t\` 직접 해 보기(한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isThinkAsked ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문 칸으로 · \`c\` 복사`,
+    '- 퀴즈(`4`): 답을 적고 Enter로 채점 · 틀리면 되묻기를 보고 한 번 더 (모르면 `모르겠어요`) · Tab으로 버튼에 가서 `h` 힌트 · `i` 답 칸으로 · `a` 정답(한 번 적은 뒤 · 첫 판정대로 매김) · `f` 맞음/틀림으로 바꾸기 · `s` 새 문제(남은 문제가 있으면 두 번) · `n` 틀린 개념을 배운 노트 · 정답을 채점 전에 봤으면(입력칸이 없는 화면 · 채점 실패 · `/learn 퀴즈 정답`) `o`·`x`로 채점',
     '- `/learn 퀴즈`: 대화창에서 풀기 · 풀던 퀴즈, 없으면 복습할 개념으로 새 퀴즈 · `/learn 퀴즈 내 답`: Claude에게 채점받기 · `새로` · `힌트`(`힌트 2`) · `정답`',
     '- `/learn 정리`: 오늘 배운 것 정리 (`어제` · `이번주` · `최근 7일` · `2026-10-03`도 됩니다)',
     '- `/learn 질문 …`: 패널에서 고른 노트(없으면 마지막 노트)에 대해 묻기',

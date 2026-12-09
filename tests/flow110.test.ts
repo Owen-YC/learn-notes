@@ -107,6 +107,8 @@ import {
   turn,
   withFiller,
   world,
+  contextOf,
+  keyLineOf,
 } from './flowkit'
 
 
@@ -3206,7 +3208,8 @@ describe('1.10.0: 처음 보는 코드 (G3) behind its switch: its prediction gr
 })
 
 describe('1.10.0: 생각해 보기 (G5) behind its switch: the line only under code with a run to follow and only in its closed form, the check\'s walk-through never kept, a bare value guessed; 1.9.0\'s requests with it off', () => {
-  const HINT = 'i(영문 상태): 질문 칸에 답 적기 · 넘어가도 됩니다'
+  /** The dim line under an open 생각해 보기 where a field is drawn (1.14.0). */
+  const HINT = '아래 칸에 내 생각을 적어 보세요 · 건너뛰어도 됩니다'
   const SHUT = '궁금한 것을 적고 Enter'
   const STEPS = '1. `itemTotal(1000, 2)`를 부르면 `qty`가 2라 검사를 지나고 2000을 돌려줍니다.'
   const SHAPED_Q = '`qty`를 `-1`로 바꾸면 최종 결과는 무엇이 될까요?'

@@ -5539,8 +5539,12 @@ const RETRY_WHY: Record<Transient, string> = {
   timeout: '시간이 너무 걸려',
 }
 
-/** The note's line while its automatic call waits for the try again; `act` how to write it at once, where this line is read. */
-export function retryText(why: Transient, act = 'w로 바로 쓰기'): string {
+/**
+ * The note's line while its automatic call waits for the try again; `act` how to write it at once, where this line is
+ * read. `withKey` false: the pane's line (1.14.0), its button in the footer saying how.
+ */
+export function retryText(why: Transient, act = 'w로 바로 쓰기', withKey = true): string {
+  if (!withKey) return `${RETRY_WHY[why] ?? RETRY_WHY.overloaded} 30초 뒤 다시 씁니다`
   return `${RETRY_WHY[why] ?? RETRY_WHY.overloaded} 30초 뒤 한 번 더 씁니다… · ${act}`
 }
 

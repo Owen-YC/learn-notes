@@ -173,6 +173,11 @@ export type World = {
   /** The version the plugin's own plugin.json gives; null when it cannot be read. */
   version: string | null
   /**
+   * The Claude Code version `$.session.version()` answers (1.14.0): 2.1.296 as before, which takes no pane frame (Box
+   * `overflowY` came in 2.1.337, Text `maxLines` in 2.1.326); a test of the frame sets a newer one before the pane draws.
+   */
+  engine: string
+  /**
    * The switches of the model-gated items the plugin.json served gives the build (1.9.0: `isRuleDrill`), read at its
    * session start; undefined for none, as a release's plugin.json has: each is then its constant in notes.ts.
    */
@@ -275,6 +280,7 @@ export function world(
     failNextWrites: 0,
     locked: [],
     version: '1.7.0',
+    engine: '2.1.296',
     sessionId: 'session-mine',
     settingsReads: 0,
     sets: [],
@@ -308,7 +314,7 @@ export function world(
     if (w.rootFails) throw new Error('root unreadable')
     return { value: w.root }
   })
-  on('session.version', () => ({ value: { version: '2.1.296', base: '2.1.296' } }))
+  on('session.version', () => ({ value: { version: w.engine, base: w.engine } }))
   on('session.id', () => ({ value: w.sessionId }))
   on('session.surfaces', () => ({ value: [...w.surfaces] }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.limits } }))
@@ -990,4 +996,17 @@ export async function thinkAsked($: Engine, on: On, kind: string, harness?: Reco
   await w.clock.settle()
   await ui.unmount()
   return { system: w.systems.at(-1), prompt: w.models.at(-1)!, maxTokens: w.budgets.at(-1) }
+}
+
+/**
+ * The pane's context row as it reads (1.14.0, under the tabs): `◀ 1/2 ▶ · 01:00 · <요청>` in a note's views with more
+ * than one note, `01:00 · <요청>` with one, the quiz's or the concepts' progress in theirs.
+ */
+export async function contextOf(ui: { find: (query: { key: string }) => Promise<{ text: string } | undefined> }): Promise<string | undefined> {
+  return (await ui.find({ key: 'context' }))?.text
+}
+
+/** The pane's key line as it reads (1.14.0, the footer's last row on the terminal), or undefined where none is drawn. */
+export async function keyLineOf(ui: { find: (query: { key: string }) => Promise<{ text: string } | undefined> }): Promise<string | undefined> {
+  return (await ui.find({ key: 'key-line' }))?.text
 }
