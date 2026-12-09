@@ -424,9 +424,9 @@ test('the pane walks note → before/after → concepts on keys 1 to 4, the chan
 
     // The quiz is 4 from any view, and 1 goes back to the note; nothing is due, so there is no q.
     await ui.press({ key: 'view-quiz' })
-    // 1.14.0: what is missing, bold, and what brings it, dim; no button to press.
+    // 1.14.0: what is missing, bold, and what brings it, dim (a note is written, with no 배울 개념); no button to press.
     expect(await ui.find({ type: 'Text', text: '아직 퀴즈로 낼 개념이 없습니다' })).toMatchObject({ props: { bold: true } })
-    expect(await ui.find({ type: 'Text', text: '노트가 쓰이면 배울 개념이 모여 퀴즈가 됩니다.' })).toMatchObject({ props: { dimColor: true } })
+    expect(await ui.find({ type: 'Text', text: '배울 개념이 있는 노트가 쓰이면 퀴즈가 됩니다.' })).toMatchObject({ props: { dimColor: true } })
     expect(await ui.find({ type: 'Button', key: 'quiz-new' })).toBeUndefined()
     expect(await ui.find({ type: 'Button', key: 'review' })).toBeUndefined()
     await ui.press({ key: 'view-note' })
@@ -479,9 +479,15 @@ test('the key line (1.14.0): how the keys reach the pane, then Tab and Esc in a 
   // Back on a Button: i again.
   await $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element: 'easier', origin: { kind: 'person' } })
   expect(await moved.find({ type: 'Button', key: 'ask-type' })).toBeDefined()
-  // A key not drawn (gone, or never known) counts as a field, where letters are typed and none is pressed.
+  // A key not drawn (a Button gone once pressed, a field gone once graded, one never known) is on nothing: i again,
+  // with the English mode named.
   await $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element: 'gone-somewhere', origin: { kind: 'person' } })
-  expect(await keyLineOf(moved)).toBe('Tab: 버튼으로 · Esc: 대화로')
+  expect(await keyLineOf(moved)).toBe('질문 칸으로 · Esc: 대화로 · 글자 키는 영문으로')
+  expect(await moved.find({ type: 'Button', key: 'ask-type' })).toBeDefined()
+  // The ring on the key line's own i (Tab past the row's last button): it stays, and so does the line.
+  await $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element: 'ask-type', origin: { kind: 'person' } })
+  expect(await keyLineOf(moved)).toBe('질문 칸으로 · Esc: 대화로 · 글자 키는 영문으로')
+  expect(await moved.find({ type: 'Button', key: 'ask-type' })).toBeDefined()
   await moved.unmount()
 
   // A view with no field, the pane taking the keys afresh (where the ring was is forgotten once they go back): Esc
@@ -2052,12 +2058,12 @@ test('a typed answer is graded by the model: the grade, feedback and model answe
   expect(asked).toContain('## 모범 답\n답 하나')
   expect(asked).toContain('## 학습자의 답\n바깥 변수를 기억해서')
   expect(await ui.find({ type: 'Text', text: /✓ 1\. .* · 맞힘/ })).toBeDefined()
-  // 1.14.0: the row carries the word, so Claude's feedback goes without it; right, the answer is not read again.
+  // 1.14.0: the row carries the word, so Claude's feedback goes without it; right in other words, the answer still shows.
   expect(await ui.find({ type: 'Markdown', text: '핵심을 짚었어요.' })).toBeDefined()
   expect(await ui.find({ type: 'Markdown', text: /맞혔습니다/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: '내 답: 바깥 변수를 기억해서' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '정답과 같습니다' })).toBeDefined()
-  expect(await ui.find({ type: 'Markdown', text: '답 하나' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: '정답과 같습니다' })).toBeUndefined()
+  expect(await ui.find({ type: 'Markdown', text: '답 하나' })).toBeDefined()
   expect(await ui.find({ type: 'Markdown', text: '문제 둘' })).toBeDefined()
   expect(store.get('quiz')).toMatchObject({ items: [{ result: 'right', verdict: 'right', mine: '바깥 변수를 기억해서', feedback: '핵심을 짚었어요.' }, {}, {}] })
   expect(store.get('activity')).toEqual({ '2026-10-03': { notes: 0, right: 1, wrong: 0 } })

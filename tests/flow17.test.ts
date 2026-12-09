@@ -1803,9 +1803,10 @@ describe('1.7.0: a question asked back, and one try again (D4)', () => {
     expect(asked).toContain('마지막 시도다. 되묻기는 쓰지 않는다.')
     expect(asked).not.toContain('되묻기: (')
     expect(await ui.find({ type: 'Text', text: /^✓ 1\. 클로저 · 맞힘 · 두 번째에$/ })).toBeDefined()
-    // 1.14.0: the row carries the word; right, the answer is said to be the learner's.
+    // 1.14.0: the row carries the word; right on a second try in its own words, the answer itself still shows.
     expect(await ui.find({ type: 'Markdown', text: '정확합니다.' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '정답과 같습니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '정답과 같습니다' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: '정답:' })).toBeDefined()
     // Recalled after a question asked back: its step stays, as after a hint; one answer counted, the first try kept with it.
     expect(concept(store, '클로저')).toMatchObject({ step: 2, reviewedAt: NOW })
     expect(quizItems(store)[0]).toMatchObject({ result: 'right', verdict: 'right', mine: '0 1 2', firstTry: { mine: '0 1 2 3' } })

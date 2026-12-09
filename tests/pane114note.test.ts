@@ -237,7 +237,11 @@ test('the concepts view with none yet says so, and what fills it', async ($, on)
   const ui = await pane($)
   await ui.press({ key: 'view-concepts' })
   expect(await ui.find({ type: 'Text', text: '아직 모인 개념이 없습니다' })).toMatchObject({ props: { bold: true } })
-  expect(await ui.find({ type: 'Text', text: '노트가 쓰이면 배울 개념이 여기에 모입니다.' })).toMatchObject({ props: { dimColor: true } })
+  // A note is written (with no 배울 개념): the next one that has some fills it.
+  expect(await ui.find({ type: 'Text', text: '배울 개념이 있는 노트가 쓰이면 여기에 모입니다.' })).toMatchObject({ props: { dimColor: true } })
+  // Said once: the row above names the view, not a count of none.
+  expect(await ui.find({ type: 'Text', text: /배운 개념 0개/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^배운 개념/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -287,4 +291,60 @@ test('a 56-column note view: the rows it writes itself fit, the practice line an
   }
   expect(cells('c: 노트 복사  w: Claude에게 다시 쓰기')).toBeLessThanOrEqual(56)
   await ui.unmount()
+})
+
+test('the two presses of w are one note\'s: armed on one note, a w on another only arms that one; its own second w writes it', async ($, on) => {
+  const w = world(on)
+  await turn($, () => $.tool.call(EDIT_A), 't1', '요청 t1')
+  await finish(w)
+  await turn($, () => $.tool.call({ ...EDIT_A, tool_use_id: 'u2' }), 't2', '요청 t2')
+  await finish(w)
+  const ui = await pane($)
+  const written = w.models.length
+  // Armed on note 2, then note 1: its first w throws nothing away.
+  await ui.press({ key: 'write' })
+  await w.clock.settle()
+  await ui.press({ key: 'prev' })
+  expect(await ui.find({ type: 'Text', text: 'w를 한 번 더 누르면 Claude가 노트를 새로 씁니다' })).toBeUndefined()
+  await ui.press({ key: 'write' })
+  await w.clock.settle()
+  expect(w.models).toHaveLength(written)
+  expect((await ui.find({ key: 'key-line' }))?.text).toBe('w를 한 번 더 누르면 Claude가 노트를 새로 씁니다')
+  // Its own second press writes note 1 again.
+  await ui.press({ key: 'write' })
+  await w.clock.settle()
+  expect(w.models).toHaveLength(written + 1)
+  await ui.unmount()
+})
+
+test('a narrow, short dock keeps its frame as the ring goes between the question field and its buttons, and as w is armed', async ($, on) => {
+  const w = world(on)
+  w.engine = NEW
+  // Beneath the plugin, every ring move lands.
+  on('ui.focus', () => ({}))
+  await turn($, () => $.tool.call(EDIT_A))
+  await finish(w)
+  const person = (element: string) => $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element, origin: { kind: 'person' } })
+  const framed = (tree: unknown) => JSON.stringify(tree).includes('"overflowY":"scroll"')
+  for (const [bodyColumns, bodyRows] of [
+    [40, 16],
+    [30, 18],
+  ] as const) {
+    const ui = await pane($, 'terminal', { ...PANE_PROPS, bodyColumns, scroll: { offset: 0, bodyRows } })
+    const field = (await ui.find({ type: 'Input' }))!.key!
+    await person('easier')
+    const onButton = framed(await ui.drawn())
+    expect(await keyLineOf(ui)).toMatch(/^질문 칸으로 · Esc/)
+    await person(field)
+    expect(await keyLineOf(ui)).toBe('Tab: 버튼으로 · Esc: 대화로')
+    expect(framed(await ui.drawn())).toBe(onButton)
+    await person('ask-type')
+    expect(framed(await ui.drawn())).toBe(onButton)
+    await ui.press({ key: 'write' })
+    expect((await ui.find({ key: 'key-line' }))?.text).toBe('w를 한 번 더 누르면 Claude가 노트를 새로 씁니다')
+    expect(framed(await ui.drawn())).toBe(onButton)
+    await w.clock.advance(7_000)
+    await w.clock.settle()
+    await ui.unmount()
+  }
 })

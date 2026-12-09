@@ -6,7 +6,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, THREE_CONCEPTS, THREE_QUESTIONS, cells, contextOf, focusesOf, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
+import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, HINTED_QUESTIONS, THREE_CONCEPTS, THREE_QUESTIONS, cells, contextOf, focusesOf, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
 
 const DAY = 86_400_000
 /** A Claude Code that takes every prop the frame draws with. */
@@ -83,7 +83,7 @@ test('nothing to quiz yet: what is missing in bold, what brings it dim, and noth
   const ui = await pane($)
   await ui.press({ key: 'view-quiz' })
   expect(await ui.find({ type: 'Text', text: '아직 퀴즈로 낼 개념이 없습니다' })).toMatchObject({ props: { bold: true } })
-  expect(await ui.find({ type: 'Text', text: '노트가 쓰이면 배울 개념이 모여 퀴즈가 됩니다.' })).toMatchObject({ props: { dimColor: true } })
+  expect(await ui.find({ type: 'Text', text: '배울 개념이 있는 노트가 쓰이면 퀴즈가 됩니다.' })).toMatchObject({ props: { dimColor: true } })
   for (const key of ['quiz-new', 'review']) expect(await ui.find({ type: 'Button', key })).toBeUndefined()
   await ui.unmount()
 })
@@ -212,10 +212,19 @@ test('a first try short of right: its head, the first answer, Claude\'s question
   expect(await ui.find({ type: 'Text', text: /되묻기/ })).toBeUndefined()
   const again = (await ui.find({ type: 'Input', key: `${mineKey(store, 0)}-again` }))!
   expect(again.props).toMatchObject({ label: '한 번 더', placeholder: '고쳐 적기', submitLabel: '다시 채점', value: '' })
-  expect((await ui.find({ type: 'Button', key: 'quiz-answer' }))?.props.label).toBe('정답 보기 (틀림으로 매김)')
+  // a grades the first try as Claude graded it: partly right here, and its label says so.
+  expect((await ui.find({ type: 'Button', key: 'quiz-answer' }))?.props.label).toBe('정답 보기 (거의 맞음으로 매김)')
   expect((await ui.find({ type: 'Button', key: 'quiz-flip' }))?.props.label).toBe('맞음으로 바꾸기')
   const keys = keysUnder(await ui.drawn())
   expect(keys.indexOf('quiz-actions')).toBe(keys.indexOf(`${mineKey(store, 0)}-again`) + 1)
+  await ui.press({ key: 'quiz-answer' })
+  await w.clock.settle()
+  expect(await ui.find({ type: 'Text', text: /^△ 1\. .* · 거의 맞음/ })).toBeDefined()
+  // A first try graded wrong and asked back: a says 틀림.
+  w.answer = '판정: 틀림\n피드백: 인사말이 빠졌습니다.\n되묻기: 함수가 돌려주는 값은 무엇일까요?'
+  await ui.input({ key: mineKey(store, 1), text: '민수' })
+  await w.clock.settle()
+  expect((await ui.find({ type: 'Button', key: 'quiz-answer' }))?.props.label).toBe('정답 보기 (틀림으로 매김)')
   await ui.unmount()
 })
 
@@ -293,7 +302,8 @@ test('the done screen: the score first, one sentence, the last card full even in
   const { w, store, ui } = await quizUp($, on, THREE_CONCEPTS, { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 24 } }, NEW)
   for (let i = 0; i < 3; i += 1) {
     w.answer = i === 1 ? WRONG : RIGHT
-    await ui.input({ key: mineKey(store, i), text: `답 ${i}` })
+    // The last answer is the answer itself, but for its spaces.
+    await ui.input({ key: mineKey(store, i), text: i === 2 ? ' 답  셋 ' : `답 ${i}` })
     await w.clock.settle()
   }
   const moves = focusesOf(w)
@@ -307,8 +317,9 @@ test('the done screen: the score first, one sentence, the last card full even in
   expect(keys.indexOf('quiz-score')).toBeGreaterThan(-1)
   expect(keys.indexOf('quiz-score')).toBeLessThan(keys.indexOf('quiz-2'))
   // The last card drawn full: no next question competes with it.
-  expect(await ui.find({ type: 'Text', text: '내 답: 답 2' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^내 답: {1,2}답 {1,2}셋/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '정답과 같습니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown', text: '답 셋' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'quiz-more' })).toBeUndefined()
   // One next step, the footer's primary: the miss is due again, so q.
   const primaries = (await ui.findAll({ type: 'Button' })).filter(one => one.props.variant === 'primary')
@@ -352,8 +363,10 @@ test('every line the quiz view draws fits a 56-column pane where it is one line'
     '먼저 떠올려 적어 보면 더 오래 기억합니다.',
     '아직 퀴즈로 낼 개념이 없습니다',
     '노트가 쓰이면 배울 개념이 모여 퀴즈가 됩니다.',
+    '배울 개념이 있는 노트가 쓰이면 퀴즈가 됩니다.',
     'h: 힌트 보기',
     'a: 정답 보기 (틀림으로 매김)  f: 맞음으로 바꾸기',
+    'a: 정답 보기 (거의 맞음으로 매김)  f: 맞음으로 바꾸기',
     '자세히 보기  n: 배운 노트 보기  f: 맞음으로 바꾸기',
     '△ 방향은 맞습니다 · 한 번 더 떠올려 보세요',
     '한 번 더: 대화창에 /learn 퀴즈 1 뒤 새 답',
@@ -366,3 +379,60 @@ test('every line the quiz view draws fits a 56-column pane where it is one line'
   for (const one of await ui.findAll({ type: 'Button' })) expect(cells(`${String(one.props.hotkey ?? '')}: ${String(one.props.label)}`)).toBeLessThanOrEqual(56)
   await ui.unmount()
 })
+
+test('the key line follows the ring off a Button that goes: h asks the ring back to the answer field, and a gone h is nothing with i named; after the last grade no field and the English mode named', async ($, on) => {
+  const store = new Map<string, unknown>([['concepts', THREE_CONCEPTS]])
+  const w = world(on, 'ok', null, true, store)
+  w.engine = NEW
+  // Beneath the plugin, a person's ring move lands (the plugin's own $.ui.focus this kit refuses, and logs).
+  on('ui.focus', (_$, e, next) => (e.origin.kind === 'person' ? {} : next(e)))
+  await start($)
+  const ui = await pane($)
+  await ui.press({ key: 'view-quiz' })
+  w.answer = HINTED_QUESTIONS
+  await pressStart(ui)
+  await w.clock.settle()
+  const person = (element: string) => $.ui.focus({ component: 'Pane', requestId: 'learn-notes', element, origin: { kind: 'person' } })
+  // The ring on h, then h pressed: the hint shows, h goes, and the ring is asked back to the answer field, as the
+  // practice's h does. Refused here, the ring is left on the gone h: on nothing, so the line names i, not Tab.
+  await person('quiz-hint')
+  expect(await keyLineOf(ui)).toBe('답 칸으로 · Esc: 대화로 · 글자 키는 영문으로')
+  const asked = focusesOf(w).length
+  await ui.press({ key: 'quiz-hint' })
+  await w.clock.settle()
+  expect(await ui.find({ type: 'Button', key: 'quiz-hint' })).toBeUndefined()
+  expect(focusesOf(w).slice(asked)).toEqual([mineKey(store, 0)])
+  expect(await keyLineOf(ui)).toBe('답 칸으로 · Esc: 대화로 · 글자 키는 영문으로')
+  expect(await ui.find({ type: 'Button', key: 'quiz-type' })).toBeDefined()
+  // In the field (a person's i or Tab): Tab and Esc.
+  await person(mineKey(store, 0))
+  expect(await keyLineOf(ui)).toBe('Tab: 버튼으로 · Esc: 대화로')
+  w.answer = RIGHT
+  await ui.input({ key: mineKey(store, 0), text: '답 하나' })
+  await w.clock.settle()
+  // The last grade with the ring in its field: the field goes, the done screen has none, and its next step is a letter.
+  await person(mineKey(store, 1))
+  expect(await keyLineOf(ui)).toBe('Tab: 버튼으로 · Esc: 대화로')
+  await ui.input({ key: mineKey(store, 1), text: '답 둘' })
+  await w.clock.settle()
+  expect(await ui.find({ type: 'Text', text: '2문제 중 2개 맞혔습니다' })).toBeDefined()
+  expect(await keyLineOf(ui)).toBe('Esc: 대화로 돌아가기 · 글자 키는 영문으로')
+  await ui.unmount()
+})
+
+for (const [kind, concepts, line] of [
+  ['due', { 'c:클로저': DUE3['c:클로저']! }, '복습할 개념으로 내 코드에서 1문제를 냅니다.'],
+  ['learned', { 'c:클로저': THREE_CONCEPTS['c:클로저'] }, '배운 개념으로 내 코드에서 1문제를 냅니다.'],
+] as const) {
+  test(`the start screen counts the questions a quiz can have: one concept, one question (${kind})`, async ($, on) => {
+    const store = new Map<string, unknown>([['concepts', concepts]])
+    const w = world(on, 'ok', null, true, store)
+    w.engine = NEW
+    await start($)
+    const ui = await pane($)
+    await ui.press({ key: 'view-quiz' })
+    expect(await ui.find({ type: 'Text', text: line })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /3문제/ })).toBeUndefined()
+    await ui.unmount()
+  })
+}

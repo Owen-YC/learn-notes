@@ -878,11 +878,14 @@ let drawnRing: RingState | undefined
 let paneFramed = false
 /** Where the ring is for the key line: in a field, on a Button (or an engine stop), or on nothing. */
 type RingState = 'field' | 'button' | 'nothing'
-/** The ring's place: a key not drawn last (gone, or never known) counts as a field, where a letter is typed and not pressed. */
+/**
+ * The ring's place: in a field only on a field drawn last. A key not drawn last (a Button gone once pressed, the field
+ * of a question just graded, or one never known) counts as on nothing, so the key line names i and the English mode.
+ */
 function ringState(): RingState {
   if (ring === undefined) return drawnKeys.isAutoInput ? 'field' : 'nothing'
   if (ring === null || drawnKeys.buttons.has(ring)) return 'button'
-  return 'field'
+  return drawnKeys.inputs.has(ring) ? 'field' : 'nothing'
 }
 /** The terminal as the spinner was last drawn on it: its width, and whether it is fullscreen. */
 let lastViewport: { columns: number; isFullscreen: boolean } | undefined
@@ -3111,7 +3114,11 @@ async function disarm($: EngineInterface): Promise<void> {
 async function showHint($: EngineInterface, i: number): Promise<void> {
   await disarm($)
   const current = await lastQuiz($)
-  if (current) await keepHint($, current, i)
+  if (!current || (await keepHint($, current, i)) !== 'kept') return
+  // The h pressed goes with its hint: the ring back to the answer field, as the practice's h does, so the answer
+  // typed next is not taken for keys. Asked once: refused, the key line says where the ring is (ringState).
+  const latest = await lastQuiz($)
+  if (latest?.at === current.at && latest.items[i] && isOpen(latest, latest.items[i]!)) focusOnce($, answerKey(latest, i))
 }
 
 /**
@@ -3814,6 +3821,22 @@ function focusInPane($: EngineInterface, key: string): void {
         return
       }
     }
+  })()
+}
+
+/**
+ * The ring onto `key` asked once, not waited for: a refusal is the debug log's alone, as the key line already says
+ * where the ring is. For a move that only helps (after a hint), never one a later step needs.
+ */
+function focusOnce($: EngineInterface, key: string): void {
+  void (async () => {
+    try {
+      const result = await $.ui.focus({ requestId: PANE, key })
+      if (result.deny === undefined) return faultOk($, 'focus')
+    } catch {
+      // Said below.
+    }
+    debugLog($, `learn-notes: ${key}로 초점을 옮기지 않았습니다 (focus)`)
   })()
 }
 
@@ -6136,6 +6159,8 @@ export const register: Register = (on, options) => {
     let field: { key: string; button: string; label: string } | undefined
     // A written note's w pressed once: its line takes the key line's place (pressRewrite).
     let isArmed = false
+    // Whether this view's w can be armed (a written note's own view): its armed line is budgeted for the frame too.
+    let canArm = false
     const q = (label: string): FooterPart => primaryPart('review', 'q', label, () => reviewNow($, cfg), caps, el)
     // The quiz view's body, drawn once the frame is known (a short frame's compact card), and its rows after the footer.
     let bodyFor: ((isFramed: boolean) => { body: JSX.Element; tail: JSX.Element | null }) | undefined
@@ -6211,6 +6236,7 @@ export const register: Register = (on, options) => {
           )
           footer = tools.footer
           isArmed = tools.isArmed
+          canArm = true
           if (tools.field) field = { key: tools.field, button: 'ask-type', label: tools.isThink ? '답 칸으로' : '질문 칸으로' }
         } else if (shown === 'note') {
           body = noteBody(note, isBusy, offText(note, cfg, now), el, drill)
@@ -6240,7 +6266,11 @@ export const register: Register = (on, options) => {
 
     // The ring's place from what this drawing holds, for the key line; the key line itself is drawn last.
     const variants = bodyFor ? [bodyFor(true), bodyFor(false)] : []
-    if (isTerminal) drawnKeys = keysIn([tabs, context, body, ...variants.flatMap(one => [one.body, one.tail]), ...footer.map(part => part.node)])
+    if (isTerminal) {
+      drawnKeys = keysIn([tabs, context, body, ...variants.flatMap(one => [one.body, one.tail]), ...footer.map(part => part.node)])
+      // The key line's own i is a Button too: drawn whenever the ring is off the view's field, so the ring on it keeps it.
+      if (field) drawnKeys = { ...drawnKeys, buttons: new Set([...drawnKeys.buttons, field.button]) }
+    }
     const ringNow = ringState()
     if (isTerminal) drawnRing = ringNow
     const keys: FooterPart | null =
@@ -6265,7 +6295,7 @@ export const register: Register = (on, options) => {
       (context ? 1 : 0) +
       2 +
       footer.reduce((sum, part) => sum + Math.min(rows(part.text), part.isField ? Math.floor(e.props.scroll.bodyRows / 3) : Infinity), 0) +
-      (keys ? rows(keys.text) : 0) +
+      (keys ? Math.max(...[keys.text, ...(isTerminal ? keyLineTexts(isAnswering, field) : []), ...(canArm && isTerminal ? [WRITE_ARMED_TEXT] : [])].map(rows)) : 0) +
       1
     const isFramed = isTerminal && (e.props.placement === 'dock' || e.props.placement === 'full') && caps.scroll && e.props.scroll.bodyRows - fixed >= 8
     if (isTerminal) paneFramed = isFramed
@@ -6450,7 +6480,7 @@ function conceptsContext(index: Readonly<Record<string, LearnConcept>>, now: num
   return (
     <Box key="context">
       <Text wrap="truncate-end" {...oneLine(caps)}>
-        <Text bold>배운 개념 {total}개</Text>
+        <Text bold>{total > 0 ? `배운 개념 ${total}개` : '배운 개념'}</Text>
         {parts.length > 0 && <Text dimColor> · {parts.join(' · ')}</Text>}
       </Text>
     </Box>
@@ -6625,11 +6655,12 @@ function keyLine(
       </Box>
     ),
   })
-  if (!isFocused) return said(isAnswering ? 'ctrl+x tab: 답 칸으로' : `ctrl+x tab: 패널로 이동${KEYS_ENGLISH}`)
-  if (ringNow === 'field') return said('Tab: 버튼으로 · Esc: 대화로')
-  if (!field) return said(`Esc: 대화로 돌아가기${KEYS_ENGLISH}`)
+  const [unfocused, inField, offField] = keyLineTexts(isAnswering, field)
+  if (!isFocused) return said(unfocused)
+  if (ringNow === 'field') return said(inField)
+  if (!field) return said(offField)
   return {
-    text: `i: ${field.label} · Esc: 대화로${KEYS_ENGLISH}`,
+    text: offField,
     node: (
       <Box key="key-line" flexWrap="wrap">
         <Button key={field.button} hotkey="i" plain label={field.label} onPress={() => void $.ui.focus({ requestId: PANE, key: field.key }).catch(() => undefined)} />
@@ -6640,6 +6671,18 @@ function keyLine(
       </Box>
     ),
   }
+}
+
+/**
+ * Every line keyLine may draw in a view: the pane not focused, the ring in a field, the ring off it. The frame budgets
+ * the widest, so a Tab between the field and its buttons never frames the pane anew.
+ */
+function keyLineTexts(isAnswering: boolean, field: { label: string } | undefined): [string, string, string] {
+  return [
+    isAnswering ? 'ctrl+x tab: 답 칸으로' : `ctrl+x tab: 패널로 이동${KEYS_ENGLISH}`,
+    'Tab: 버튼으로 · Esc: 대화로',
+    field ? `i: ${field.label} · Esc: 대화로${KEYS_ENGLISH}` : `Esc: 대화로 돌아가기${KEYS_ENGLISH}`,
+  ]
 }
 
 /** The key line's end wherever it sits next to letter keys: a Korean input mode sends `ㅂ` for `q`, which no hotkey matches. */
@@ -8184,7 +8227,7 @@ function conceptsView(
         <Box flexDirection="column" marginTop={teamLines ? 1 : 0}>
           <Text bold>아직 모인 개념이 없습니다</Text>
           <Text dimColor wrap="wrap">
-            노트가 쓰이면 배울 개념이 여기에 모입니다.
+            {list.some(note => note.status === 'ready') ? '배울 개념이 있는 노트가 쓰이면 여기에 모입니다.' : '노트가 쓰이면 배울 개념이 여기에 모입니다.'}
           </Text>
         </Box>
       </Box>
@@ -8292,6 +8335,8 @@ const QUIZ_TIP = '먼저 떠올려 적어 보면 더 오래 기억합니다.'
 /** The quiz view with nothing to ask yet (NO_CONCEPTS_FOR_QUIZ stays the replies'). */
 const NO_QUIZ_TITLE = '아직 퀴즈로 낼 개념이 없습니다'
 const NO_QUIZ_WHY = '노트가 쓰이면 배울 개념이 모여 퀴즈가 됩니다.'
+/** The same once a note is written that taught no concept: the next one with 배울 개념 makes the quiz. */
+const NO_QUIZ_WHY_WRITTEN = '배울 개념이 있는 노트가 쓰이면 퀴즈가 됩니다.'
 /** Every concept known, as the pane says it (ALL_KNOWN_TEXT stays what the quiz run holds and the replies say). */
 const PANE_ALL_KNOWN = '모든 개념이 아는 개념이라 낼 문제가 없습니다 · 되돌리려면 /learn 모른다 개념이름'
 /** The graded card's details unfolded in a short framed pane (1.14.0, `자세히 보기`): `<quiz at>:<i>`, in memory only. */
@@ -8306,9 +8351,15 @@ let quizChecking: { at: number; i: number; text: string } | undefined
  */
 function paneQuizStart(slots: number, live: number, isDue: boolean): string {
   const concepts = isDue ? '복습할 개념' : '배운 개념'
-  if (slots === 0) return `${concepts}으로 내 코드에서 3문제를 냅니다.`
+  if (slots === 0) return `${concepts}으로 내 코드에서 ${Math.min(3, Math.max(1, live))}문제를 냅니다.`
   if (slots >= 3 || live === 0) return `이 저장소의 팀 용어로 ${slots}문제를 냅니다.`
   return `${concepts}과 팀 용어로 ${Math.min(3, live + slots)}문제를 냅니다.`
+}
+
+/** True when a typed answer is the answer itself, but for spaces at its ends and between words. */
+function isSameAnswer(mine: string, answer: string): boolean {
+  const plain = (text: string) => text.trim().replace(/\s+/g, ' ')
+  return plain(mine) !== '' && plain(mine) === plain(answer)
 }
 
 /** A quiz run's error as the pane says it in the footer (1.14.0): a grade that failed says how to send it again. */
@@ -8461,11 +8512,13 @@ function quizView(
         })
       }
       const isFlip = !isBlankAnswer(first.mine)
+      // a grades the first try as Claude graded it: its label says which.
+      const seen = first.verdict === 'partial' ? '정답 보기 (거의 맞음으로 매김)' : '정답 보기 (틀림으로 매김)'
       footer.push({
-        text: ['a: 정답 보기 (틀림으로 매김)', ...(isFlip ? ['f: 맞음으로 바꾸기'] : [])].join('  '),
+        text: [`a: ${seen}`, ...(isFlip ? ['f: 맞음으로 바꾸기'] : [])].join('  '),
         node: (
           <Box key="quiz-actions" flexWrap="wrap" columnGap={2}>
-            <Button key="quiz-answer" hotkey="a" plain label="정답 보기 (틀림으로 매김)" onPress={() => answerInPane($, cfg, i)} />
+            <Button key="quiz-answer" hotkey="a" plain label={seen} onPress={() => answerInPane($, cfg, i)} />
             {isFlip && <Button key="quiz-flip" hotkey="f" plain dimColor label="맞음으로 바꾸기" onPress={() => flipGrade($, cfg, i)} />}
           </Box>
         ),
@@ -8577,9 +8630,10 @@ function quizView(
         {item.feedback ? ` · ${item.feedback}` : ''}
       </Text>
     ) : null
-    // A typed answer Claude graded right: no answer to read again.
+    // A typed answer Claude graded right in the answer's own words: no answer to read again. Other words (a
+    // paraphrase, a second try, after a hint) still show the answer itself.
     const answer =
-      item.result === 'right' && item.mine !== undefined && !isTurned(item) ? (
+      item.result === 'right' && item.mine !== undefined && !isTurned(item) && isSameAnswer(item.mine, item.answer) ? (
         <Text key="same" dimColor>
           정답과 같습니다
         </Text>
@@ -8729,7 +8783,7 @@ function quizView(
           <Box flexDirection="column">
             <Text bold>{NO_QUIZ_TITLE}</Text>
             <Text dimColor wrap="wrap">
-              {NO_QUIZ_WHY}
+              {list.some(note => note.status === 'ready') ? NO_QUIZ_WHY_WRITTEN : NO_QUIZ_WHY}
             </Text>
           </Box>
         )}
