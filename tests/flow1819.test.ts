@@ -103,8 +103,7 @@ import {
   world,
   contextOf,
   keyLineOf,
-  rewrite,
-} from './flowkit'
+  rewrite, pressStart } from './flowkit'
 
 
 /**
@@ -391,7 +390,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     w.answer = reply
     const ui = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
     await ui.press({ key: 'view-quiz' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     return ui
   }
@@ -430,7 +429,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     expect(prompt).not.toContain('내 코드:')
     expect(prompt).not.toContain("'처음 보는 코드'·'풀이 보고 풀기' 칸은")
     expect(w.budgets.at(-1)).toBe(4600)
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 비슷한 코드 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 비슷한 코드$/ })).toBeDefined()
     expect(quizItems(store)[0]).toMatchObject({ rung: 'changed', kind: 'predict', answer: '14', hint: CHANGED_HINT(1, 'const items = [10, 4]') })
     expect(String(quizItems(store)[0]!.question)).toBe(`${CHANGED_LEAD}\n\`\`\`js\n${FILE_JS.trimEnd().replace('[3, 4]', '[10, 4]')}\n\`\`\``)
     expect((await learn($, '퀴즈')).text).toContain(`\n1. (비슷한 코드) ${CHANGED_LEAD}`)
@@ -472,8 +471,8 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     w.answer = ['T1: 예측', 'Q1: 아래 코드의 total은?', 'A1: 7', 'T2: 왜', 'Q2: 문제 2', 'A2: 답 2', 'T3: 왜', 'Q3: 문제 3', 'A3: 답 3'].join('\n')
     const count = w.models.length
     // Its questions not all graded: the first press arms a new quiz, the second makes it.
-    await ui.press({ key: 'quiz-new' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
+    await pressStart(ui)
     await w.clock.settle()
     expect(w.models).toHaveLength(count + 1)
     expect(w.models.at(-1)).toContain('\n   칸: 내 코드\n   학습자가 만든 코드 (a.js):')
@@ -596,16 +595,16 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     await w.clock.advance(60_000)
     const count = w.models.length
     // Its questions not all graded: the first press arms a new quiz, the second makes it (and throws).
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     isArmed = true
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     expect(w.models).toHaveLength(count)
     expect(w.logs.join('\n')).toContain('learn-notes: 퀴즈를 내지 못했습니다 (')
     expect(await ui.find({ type: 'Text', text: /퀴즈를 내지 못했습니다\. 잠시 뒤 다시 해 보세요\./ })).toBeDefined()
     w.answer = MINE_REPLY
-    await ui.press({ key: 'quiz-new' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
+    await pressStart(ui)
     await w.clock.settle()
     expect(w.models).toHaveLength(count + 1)
     expect(w.models.at(-1)).toContain('\n   칸: 내 코드\n   학습자가 만든 코드 (a.js):')
@@ -818,7 +817,9 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
       await ui.press({ key: 'view-quiz' })
       await answer(ui, w, mineKey(store, 0), '- 1', RIGHT)
       expect(quizItems(store)[0]!.result).toBe('right')
-      expect(await ui.find({ type: 'Markdown', text: '```\n- 1\n```' })).toBeDefined()
+      // 1.14.0: right, the card says the answer was the learner's own and does not draw it again (one wrong would, as below).
+      expect(await ui.find({ type: 'Text', text: '정답과 같습니다' })).toBeDefined()
+      expect(await ui.find({ type: 'Markdown', text: '- 1' })).toBeUndefined()
       await ui.unmount()
       // The mobile app draws no field: there a shows the answer before a try (the card whose answer is seen).
       const phone = await $.ui.mount({ plugin: 'learn-notes', surface: 'mobile', component: 'Pane', requestId: 'learn-notes', props: PANE_PROPS })
@@ -840,7 +841,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     await finish(w)
     const ui = await quizIn($, w, ['T1: 예측', 'Q1: 아래 코드의 b는?', '```', 'const a = 1', 'const b = 2', '```', 'A1: 2'].join('\n'))
     expect(w.models.at(-1)).toContain('\n   칸: 내 코드\n   학습자가 만든 코드 (a.ts):')
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기$/ })).toBeDefined()
     expect(quizItems(w.store)[0]).toMatchObject({ rung: 'mine' })
     expect((await learn($, '퀴즈')).text).toContain('\n1. 아래 코드의 b는?')
     await ui.unmount()
@@ -862,11 +863,11 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     await turn($, () => $.tool.call(EDIT_A))
     await finish(w)
     const ui = await quizIn($, w, [plainQ(1), plainQ(2)].join('\n'))
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/2 · 다시 도전 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/2 · 결과 맞히기 · 다시 도전$/ })).toBeDefined()
     expect(w.budgets.at(-1)).toBe(3400)
     // In the pane, where the note that taught it is: n there, and what comes next.
     await answer(ui, w, mineKey(store, 0), '전역에 남아요', missed())
-    expect(await ui.find({ type: 'Text', text: /^같은 곳을 또 헷갈렸습니다 · n: 이 개념을 배운 노트 · 다음 복습 퀴즈는 풀이부터 보여 줍니다$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^같은 곳을 또 헷갈렸습니다 · 다음 복습 퀴즈는 풀이부터 보여 줍니다$/ })).toBeDefined()
     expect(await ui.find({ type: 'Button', key: 'quiz-note' })).toBeDefined()
     expect(slipsOf(store)['c:클로저']).toMatchObject({ times: 2 })
     // In the conversation: the same, then where the note is (a minute on, so the next quiz asks 클로저 first).
@@ -897,7 +898,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     expect(listed).toContain('\n2. (다시 도전) 문제 2')
     expect(quizItems(store).map(one => [one.rung, one.isRetry])).toEqual([['worked', undefined], [undefined, true]])
     const next = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
-    expect(await next.find({ type: 'Text', text: /^문제 1\/2 · 풀이 보고 풀기 · 예측$/ })).toBeDefined()
+    expect(await next.find({ type: 'Text', text: /^문제 1\/2 · 결과 맞히기 · 풀이 보고 풀기$/ })).toBeDefined()
     expect(await next.find({ type: 'Markdown', text: /^풀이: `let n = 0;[\s\S]*이제 풀어 보세요: 아래 코드는/ })).toBeDefined()
     await next.unmount()
   })
@@ -908,16 +909,18 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     w.harness = WORKED_BOTH
     await start($)
     const ui = await quizIn($, w, worked(1))
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 풀이 보고 풀기 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 풀이 보고 풀기$/ })).toBeDefined()
     // No code met it in a note: no language said.
     expect(w.models.at(-1)).toContain('\n   칸: 풀이 보고 풀기\n')
     w.sets.length = 0
     await answer(ui, w, mineKey(store, 0), '11', RIGHT)
     // Not a question asked again: the grade is told no slip to name mended.
     expect(w.models.at(-1)).not.toContain('지난번에 헷갈린 점')
-    expect(await ui.find({ type: 'Text', text: /^✓ 맞힘 1\. 클로저 · 풀이 봄 · 방금 채점$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^✓ 1\. 클로저 · 맞힘 · 풀이 보고$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /바로잡았습니다|바로 고쳤습니다|바로 다시 맞혔습니다/ })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /1문제 중 1개 맞혔습니다 · 힌트·풀이·되묻기·정답을 보고 맞힌 개념은 같은 간격 뒤 다시 나옵니다/ })).toBeDefined()
+    // 1.14.0: the score alone; the spacing after help is the replies' (as /learn 퀴즈 says it), not the pane's.
+    expect(await ui.find({ type: 'Text', text: '1문제 중 1개 맞혔습니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /같은 간격/ })).toBeUndefined()
     const one = conceptOf(store, '클로저')
     expect(one).toMatchObject({ step: 2, reviewedAt: NOW })
     // The step copy holds the new review under the same key (1.8.0 E1: written when it differs).
@@ -951,7 +954,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     await answer(ui, w, mineKey(store, 0), '10이요', ASKED_BACK)
     await answer(ui, w, `${mineKey(store, 0)}-again`, '11이요', RIGHT)
     expect(slipsOf(store)['c:클로저']).toMatchObject({ times: 3, isRight: true })
-    expect(await ui.find({ type: 'Text', text: /^✓ 맞힘 1\. 클로저 · 풀이 봄 · 되짚어 맞힘 · 방금 채점$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^✓ 1\. 클로저 · 맞힘 · 풀이 보고 · 두 번째에$/ })).toBeDefined()
     // A minute on, so the next quiz asks 클로저 first.
     await w.clock.advance(60_000)
     await answer(ui, w, mineKey(store, 1), '10이요', missed('원래 배열을 바꾼다고 봄', '상태가 바뀌는 때'))
@@ -1019,7 +1022,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     expect(conceptOf(store, '클로저')).toMatchObject({ step: 2, reviewedAt: NOW })
     expect(slipsOf(store)['c:클로저']).toMatchObject({ times: 2 })
     expect(slipsOf(store)['c:클로저']!.fixedAt).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /^✓ 맞힘 1\. 클로저 · 풀이 봄 · 방금 채점$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^✓ 1\. 클로저 · 맞힘 \(내가 바꿈\) · 풀이 보고$/ })).toBeDefined()
     await ui.unmount()
   })
 
@@ -1216,7 +1219,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     w.harness = WORKED_BOTH
     await start($)
     const ui = await quizIn($, w, plainQ(1))
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기$/ })).toBeDefined()
     await answer(ui, w, mineKey(store, 0), '전역에 남아요', missed())
     // One miss since it was set right is no second one running: the words of 1.7.
     expect(await ui.find({ type: 'Text', text: `헷갈린 점: ${WHAT} · 다음 퀴즈에서 다른 코드로 다시 묻습니다` })).toBeDefined()
@@ -1249,7 +1252,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     const bare = ['T1: 풀이 보고 풀기', 'Q1: 풀이: `let n = 0; const up = () => ++n; up(); up()` 뒤 n은 2입니다. 바깥 변수는 함수가 끝나도 남기 때문입니다.', '이제 풀어 보세요:', ...code, 'A1: 11'].join('\n')
     const ui = await quizIn($, w, bare)
     expect(quizItems(store)[0]).toMatchObject({ rung: 'worked', kind: 'predict' })
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 풀이 보고 풀기 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 풀이 보고 풀기$/ })).toBeDefined()
     expect(await ui.find({ type: 'Markdown', text: /이제 풀어 보세요:\n이 코드를 실행하면 무엇이 출력될까요\?\n```js\nlet c = 10\n/ })).toBeDefined()
     expect((await learn($, '퀴즈')).text).toContain('남기 때문입니다.\n   이제 풀어 보세요:\n   이 코드를 실행하면 무엇이 출력될까요?\n   ```js\n   let c = 10\n')
     const bank = store.get('quizBank') as { question: string }[]
@@ -1292,21 +1295,21 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     w.harness = WORKED_BOTH
     await start($)
     const ui = await quizIn($, w, plainQ(1))
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 다시 도전 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 다시 도전$/ })).toBeDefined()
     await answer(ui, w, mineKey(store, 0), '10이요', ASKED_BACK)
     expect(quizItems(store)[0]!.firstTry).toBeDefined()
     await w.clock.advance(60_000)
     const calls = w.models.length
     w.answer = worked(1)
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     expect(w.models.length).toBe(calls + 1)
     expect(w.models.at(-1)).toContain('칸: 풀이 보고 풀기')
     expect(slipsOf(store)['c:클로저']).toMatchObject({ times: 2, mine: '10이요' })
     expect(quizItems(store).map(one => [one.rung, one.isRetry])).toEqual([['worked', undefined]])
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 풀이 보고 풀기 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 풀이 보고 풀기$/ })).toBeDefined()
     await ui.unmount()
   })
 
@@ -1333,7 +1336,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     expect(prompt).toContain("지난번 문제 '지난 문제'")
     expect(prompt).not.toContain('칸:')
     expect(quizItems(store)[0]!.rung).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 다시 도전 · 팀 용어 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 다시 도전 · 팀 용어$/ })).toBeDefined()
     await ui.unmount()
   })
 
@@ -1357,7 +1360,7 @@ describe('1.8.0: the question ladder, 비슷한 코드 and 풀이 보고 풀기 
     expect(prompt).toContain('(팀 용어) fetcher')
     expect(prompt).not.toContain('칸:')
     expect(quizItems(store)[0]!.rung).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 팀 용어 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 팀 용어$/ })).toBeDefined()
     expect((await learn($, '퀴즈')).text).not.toContain('(비슷한 코드)')
     await ui.unmount()
   })
@@ -1407,7 +1410,7 @@ describe('1.8.0: slipped concepts shown by name under a note, on /learn 기록 a
     expect(await slipLine(ui)).toBeUndefined()
     await ui.press({ key: 'view-quiz' })
     w.answer = 'Q1: 문제 하나\nA1: 답 하나'
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     w.answer = missed()
     await ui.input({ key: mineKey(w.store, 0), text: '전역에 남아요' })
@@ -1502,7 +1505,7 @@ describe('1.8.0: slipped concepts shown by name under a note, on /learn 기록 a
     // Asked again two days after the miss, right with no hint: mended, and the line goes.
     await ui.press({ key: 'view-quiz' })
     w.answer = 'Q1: 문제 하나\nA1: 답 하나\nQ2: 문제 둘\nA2: 답 둘'
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     // Both asked again (map's "모르겠어요" too), the one missed longest ago first: each right in turn.
     expect(quizItems(store).map(item => item.name)).toEqual(['map', '클로저'])
@@ -3444,7 +3447,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     w.answer = reply
     const ui = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
     await ui.press({ key: 'view-quiz' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     return ui
   }
@@ -3473,7 +3476,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     expect(prompt).not.toContain('for (const item of items)')
     // One budget for every quiz that writes code of its own (1.10.0 G2, D12; 3600 in 1.9.0).
     expect(w.budgets.at(-1)).toBe(4600)
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 처음 보는 코드 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 처음 보는 코드$/ })).toBeDefined()
     expect(quizItems(store)[0]).toMatchObject({ rung: 'new', kind: 'predict', answer: '10' })
     expect(String(quizItems(store)[0]!.question).startsWith(NEW_LEAD)).toBe(true)
     expect((await learn($, '퀴즈')).text).toContain(`\n1. (처음 보는 코드) ${NEW_LEAD}`)
@@ -3481,7 +3484,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     // A new session reads the rung back from the store.
     await start($)
     const again = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
-    expect(await again.find({ type: 'Text', text: /^문제 1\/1 · 처음 보는 코드 · 예측$/ })).toBeDefined()
+    expect(await again.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 처음 보는 코드$/ })).toBeDefined()
     await again.unmount()
   })
 
@@ -3500,7 +3503,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     expect(w.models.at(-1)).toContain('\nC1: (고른 곳 이름, 한 칸 띄우고 새 값만. 예: 1b 20)\n')
     expect(w.budgets.at(-1)).toBe(4600)
     expect(quizItems(store)[0]).toMatchObject({ rung: 'changed' })
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 비슷한 코드 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 비슷한 코드$/ })).toBeDefined()
     await ui.unmount()
     // Past the half hour (3/5 검토): a 1.7 window stamps only as it starts and as it keeps a note, so one left open
     // grading this quiz may have written none since. Still in its code changed.
@@ -3542,8 +3545,10 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     expect(conceptOf(store, NAME).step).toBe(3)
     expect(conceptOf(store, NAME).reviewedAt).toBeGreaterThan(NOW - DAY)
     expect(conceptOf(store, NAME).missedAt).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: new RegExp(`^1문제 중 0개 맞혔습니다 · ${NEW_MISS} · 오늘 복습을 마쳤습니다$`) })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /틀린 개념은 다음 퀴즈에 먼저 나옵니다/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: '1문제 중 0개 맞혔습니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: `${NEW_MISS}.` })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '오늘 복습을 마쳤습니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /틀린 개념은 다음 (퀴즈|복습)에 먼저 나옵니다/ })).toBeUndefined()
     await ui.unmount()
   })
 
@@ -3557,7 +3562,8 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     // 1.12.0 (G3, re-pinned on purpose): a.js written whole and K · L · A; each slot's grade as its rung takes it.
     await answer(ui, w, mineKey(store, 0), at.new === 0 ? '9요' : '몰라서 아무거나', at.new === 0 ? VALUE_WRONG : WRONG)
     await answer(ui, w, mineKey(store, 1), at.new === 1 ? '9요' : '몰라서 아무거나', at.new === 1 ? VALUE_WRONG : WRONG)
-    expect(await ui.find({ type: 'Text', text: new RegExp(`^2문제 중 0개 맞혔습니다 · 틀린 개념은 다음 퀴즈에 먼저 나옵니다 · ${NEW_MISS} · `) })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '2문제 중 0개 맞혔습니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: `틀린 개념은 다음 복습에 먼저 나옵니다. ${NEW_MISS}.` })).toBeDefined()
     expect(conceptOf(store, OTHER).missedAt).toBeDefined()
     expect(conceptOf(store, NAME).missedAt).toBeUndefined()
     await ui.unmount()
@@ -3639,7 +3645,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     // Its printed value, graded right by the plugin alone (localRight).
     await answer(ui, w, mineKey(store, 0), '10', RIGHT)
     expect(conceptOf(store, NAME).knownAt).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^졸업: for\.\.\.of 반복문/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^다 익힘: for\.\.\.of 반복문/ })).toBeDefined()
     await ui.unmount()
   })
 
@@ -3670,7 +3676,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     const ui = await quizIn($, w, ['T1: 예측', 'Q1: 아래 코드의 b는?', '```', 'const a = 1', 'const b = 2', '```', 'A1: 2'].join('\n'))
     expect(w.models.at(-1)).toContain('\n   칸: 내 코드\n   학습자가 만든 코드 (a.ts):')
     expect(w.models.at(-1)).not.toContain('비슷한 코드')
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기$/ })).toBeDefined()
     expect(quizItems(store)[0]).toMatchObject({ rung: 'mine' })
     await ui.unmount()
   })
@@ -3681,7 +3687,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     store.set('slips', { [conceptKey('클로저')]: { what: WHAT, type: 'scope', question: '지난 문제', mine: '전역 변수', at: NOW - DAY, times: 1 } })
     const w = await opened($, on, store, ['클로저'], { workedAfterTimes: null })
     const ui = await quizIn($, w, plainQ(1))
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 다시 도전 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 다시 도전$/ })).toBeDefined()
     await answer(ui, w, mineKey(store, 0), '전역에 남아요', `판정: 틀림\n피드백: 아닙니다.\n헷갈린 점: ${WHAT}\n유형: 변수 범위`)
     expect((store.get('slips') as Record<string, { times: number }>)[conceptKey('클로저')]).toMatchObject({ times: 2 })
     expect(await ui.find({ type: 'Text', text: /^같은 곳을 또 헷갈렸습니다/ })).toBeDefined()
@@ -3701,7 +3707,7 @@ describe('1.9.0: 처음 보는 코드 behind its switch, and the ladder\'s rungs
     // Its words quote a line of a.ts (QUOTED_NOTE): the code branch of 1.10.0 G1, the one a harness's workedAfterTimes turns.
     const w = await opened($, on, store, ['클로저'], null, QUOTED_NOTE)
     const ui = await quizIn($, w, plainQ(1))
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 다시 도전 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/1 · 결과 맞히기 · 다시 도전$/ })).toBeDefined()
     await answer(ui, w, mineKey(store, 0), '전역에 남아요', `판정: 틀림\n피드백: 아닙니다.\n헷갈린 점: ${WHAT}\n유형: 변수 범위`)
     expect((store.get('slips') as Record<string, { times: number }>)[conceptKey('클로저')]).toMatchObject({ times: 2 })
     expect(await ui.find({ type: 'Text', text: /^같은 곳을 또 헷갈렸습니다/ })).toBeDefined()
@@ -4104,7 +4110,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     w.answer = reply
     const ui = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
     await ui.press({ key: 'view-quiz' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     return ui
   }
@@ -4125,7 +4131,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     const w = await opened($, on, store)
     const ui = await quizIn($, w, [plainQ(1), plainQ(2), plainQ(3)].join('\n'))
     expect(quizItems(store).map(one => one.name)).toEqual([X, D, F])
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/3 · 다시 도전 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/3 · 결과 맞히기 · 다시 도전$/ })).toBeDefined()
     await answer(ui, w, mineKey(store, 0), '전역에 남아요', based())
     // The first grade lists the concepts met before 클로저 (each named by its words: the latest met first).
     const first = w.models.at(-1)!
@@ -4142,7 +4148,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     expect(w.budgets.at(-1)).toBe(480)
     expect(slipsOf(store)[conceptKey(X)]).toMatchObject({ times: 2, base: conceptKey(B), at: NOW })
     // Under the grade, no name: the base comes first in the next review quiz (after where the note is, n).
-    expect(await ui.find({ type: 'Text', text: `같은 곳을 또 헷갈렸습니다 · n: 이 개념을 배운 노트 · ${WORKED_BASE_NEXT}` })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: `같은 곳을 또 헷갈렸습니다 · ${WORKED_BASE_NEXT}` })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: new RegExp(B) })).toBeUndefined()
     await ui.unmount()
 
@@ -4160,7 +4166,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     const asked = w.models.at(-1)!
     expect(asked).toContain(`\n1. ${B} — ${B} 설명\n2. ${X} — ${X_WORDS}\n   지난번 문제 '문제 1'`)
     expect(asked).not.toContain('바탕')
-    expect(await next.find({ type: 'Text', text: /^문제 1\/3 · 바탕 개념 · 예측$/ })).toBeDefined()
+    expect(await next.find({ type: 'Text', text: /^문제 1\/3 · 결과 맞히기 · 바탕 개념$/ })).toBeDefined()
     const lead = await next.find({ type: 'Text', text: BASE_LEAD })
     expect(lead?.props.dimColor).toBe(true)
     expect((await learn($, '퀴즈')).text).toContain('\n1. (바탕 개념) 바탕 1')
@@ -4168,7 +4174,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     await answer(next, w, mineKey(store, 0), '함수 안에서만 보여요', RIGHT)
     expect(w.models.at(-1)).not.toContain('전에 배운 개념')
     expect(conceptOf(store, B)).toMatchObject({ step: 3, reviewedAt: NOW + 60_000 })
-    expect(await next.find({ type: 'Text', text: /^문제 2\/3 · 풀이 보고 풀기 · 예측$/ })).toBeDefined()
+    expect(await next.find({ type: 'Text', text: /^문제 2\/3 · 결과 맞히기 · 풀이 보고 풀기$/ })).toBeDefined()
     expect(await next.find({ type: 'Text', text: BASE_LEAD })).toBeUndefined()
     await next.unmount()
   })
@@ -4278,7 +4284,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     const w = await opened($, on, store)
     const ui = await quizIn($, w, [plainQ(1), worked(2), plainQ(3)].join('\n'))
     expect(quizItems(store).map(one => [one.name, one.isBase, one.isRetry])).toEqual([[B, undefined, true], [X, undefined, undefined], [D, undefined, undefined]])
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/3 · 다시 도전 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/3 · 결과 맞히기 · 다시 도전$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: BASE_LEAD })).toBeUndefined()
     await ui.unmount()
   })
@@ -4310,7 +4316,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     const ui = await quizPane($)
     expect(quizItems(store).map(one => one.name)).toEqual([B, D])
     expect(quizItems(store)[0]).not.toHaveProperty('isBase')
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/2 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/2 · 결과 맞히기$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: BASE_LEAD })).toBeUndefined()
     await ui.unmount()
   })
@@ -4334,7 +4340,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     // This window shows the quiz as the store has it from then on.
     expect((await learn($, '퀴즈')).text).not.toContain('(바탕 개념)')
     const ui = await quizPane($)
-    expect(await ui.find({ type: 'Text', text: /^문제 2\/3 · 풀이 보고 풀기 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 2\/3 · 결과 맞히기 · 풀이 보고 풀기$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: BASE_LEAD })).toBeUndefined()
     await ui.unmount()
     // The slip the 1.8 window wrote back has no base: the next quiz is the worked example with no base before it.
@@ -4390,7 +4396,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     await answer(ui, w, mineKey(store, 1), '10', AGAIN_WRONG)
     expect(slipsOf(store)[conceptKey(X)]).toMatchObject({ times: 3 })
     expect(slipsOf(store)[conceptKey(X)]).not.toHaveProperty('base')
-    expect(await ui.find({ type: 'Text', text: '같은 곳을 또 헷갈렸습니다 · n: 이 개념을 배운 노트 · 다음 복습 퀴즈는 풀이부터 보여 줍니다' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '같은 곳을 또 헷갈렸습니다 · 다음 복습 퀴즈는 풀이부터 보여 줍니다' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: new RegExp(WORKED_BASE_NEXT) })).toBeUndefined()
     await ui.unmount()
     await w.clock.advance(60_000)
@@ -4485,7 +4491,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     expect(quizItems(store)[0]).toMatchObject({ isBase: true })
     expect((await learn($, '퀴즈')).text).toContain('\n1. (바탕 개념) 바탕 1')
     const ui = await quizPane($)
-    expect(await ui.find({ type: 'Text', text: /^문제 1\/3 · 바탕 개념 · 예측$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^문제 1\/3 · 결과 맞히기 · 바탕 개념$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: BASE_LEAD })).toBeDefined()
     await ui.unmount()
   })
@@ -4500,7 +4506,7 @@ describe('1.9.0: 바탕 개념, a base concept asked right before the worked exa
     expect((await learn($, '퀴즈 1 전역에 남아요')).text).toContain(`\n같은 곳을 또 헷갈렸습니다 · ${WORKED_BASE_NEXT}`)
     expect(slipsOf(store)[conceptKey(X)]).toMatchObject({ times: 3, base: conceptKey(B) })
     const ui = await quizPane($)
-    expect(await ui.find({ type: 'Text', text: `같은 곳을 또 헷갈렸습니다 · n: 이 개념을 배운 노트 · ${WORKED_BASE_NEXT}` })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: `같은 곳을 또 헷갈렸습니다 · ${WORKED_BASE_NEXT}` })).toBeDefined()
     await ui.unmount()
     expect((await learn($, '진단')).text).toContain('· 열린 채 두 번 이상 1 · 바탕 개념 1\n')
     await w.clock.advance(60_000)
@@ -4875,7 +4881,7 @@ describe('1.9.0: the note and quiz calls\' output caps, raised by their sample (
     // The pane's quiz, then its grade.
     w.answer = plainQ(1)
     await ui.press({ key: 'view-quiz' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     expect(quizItems(w.store)).toHaveLength(1)
     w.answer = RIGHT

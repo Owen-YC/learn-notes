@@ -12,7 +12,7 @@ import {
   checkPrompt,
   conceptKey,
 } from '../hooks/notes'
-import { CONCEPT_NOTE, NOW, PANE_PROPS, finish, learn, ownSteps, pane, routeCalls, start, turn, world } from './flowkit'
+import { CONCEPT_NOTE, NOW, PANE_PROPS, finish, learn, ownSteps, pane, routeCalls, start, turn, world, pressStart } from './flowkit'
 
 const DAY = 86_400_000
 const NAME = 'for...of 반복문'
@@ -241,7 +241,7 @@ describe('1.12.0 G3: the quiz (K · L · A, scenes, the session\'s missed list)'
     w.answer = [BAD_K(1), WHY(2), WHY(3)].join('\n')
     const ui = await pane($, 'terminal', { ...PANE_PROPS, isFocused: true })
     await ui.press({ key: 'view-quiz' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
     await w.clock.settle()
     expect(lastQuiz(calls)).toContain('   칸: 처음 보는 코드 (js로)\n')
     expect(itemsOf(store).map(one => one.name)).not.toContain(NAME)
@@ -249,8 +249,8 @@ describe('1.12.0 G3: the quiz (K · L · A, scenes, the session\'s missed list)'
     w.answer = [WHY(1), WHY(2), WHY(3)].join('\n')
     const count = calls.length
     // Its questions not all graded: the first press arms a new quiz, the second makes it.
-    await ui.press({ key: 'quiz-new' })
-    await ui.press({ key: 'quiz-new' })
+    await pressStart(ui)
+    await pressStart(ui)
     await w.clock.settle()
     expect(calls).toHaveLength(count + 1)
     expect(lastQuiz(calls)).not.toContain('처음 보는 코드')

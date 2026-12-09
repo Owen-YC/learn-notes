@@ -120,7 +120,6 @@ import {
   teamMetText,
   teamRecordLine,
   teamSlots,
-  quizStartText,
   termBlurb,
   termKey,
   distinctTerms,
@@ -3625,6 +3624,7 @@ async function checkAnswer($: EngineInterface, cfg: Config, i: number, text: str
   let error: string | null = null
   let isFirstTry = false
   try {
+    quizChecking = { at: current.at, i, text: mine }
     await update($, quizRun, run => ({ ...run, checking: i, error: null, armedNew: null }))
     const graded = await gradeTyped($, cfg, current, i, mine)
     if ('error' in graded) error = graded.error
@@ -3634,22 +3634,40 @@ async function checkAnswer($: EngineInterface, cfg: Config, i: number, text: str
     error = '채점하지 못했습니다. 잠시 뒤 다시 해 보세요.'
   } finally {
     isQuizChecking = false
+    quizChecking = undefined
     // A grade that did not come back leaves the answer in that question's field to send again.
     await update($, quizRun, run => ({ ...run, checking: null, error: error ?? run.error, draft: error !== null ? { at: current.at, i, text: mine, isFailed: true } : null }))
   }
   if (error !== null) return
   // One try again: its own field, drawn empty, takes the keys (in the input mode the first answer was typed in).
   if (isFirstTry) focusInPane($, `${quizFieldKey(current.at, i)}-again`)
-  else await focusNextQuestion($)
+  else {
+    await focusNextQuestion($)
+    await revealGraded($, i)
+  }
 }
 
-/** After a grade, the keys to the question the pane shows next: the first not graded, or s once all are. One whose answer was seen has no field; the ring stays put. */
+/**
+ * After a grade, the keys to the question the pane shows next: the first not graded. One whose answer was seen has no
+ * field, and after the last grade there is none (1.14.0): the ring stays put, never on q or s, whose model call a stray
+ * Enter (the one that commits Hangul, say) would spend.
+ */
 async function focusNextQuestion($: EngineInterface): Promise<void> {
   const latest = await lastQuiz($)
   if (!latest) return
   const next = latest.items.findIndex(one => one.result === undefined)
-  if (next === -1) focusInPane($, 'quiz-new')
-  else if (isOpen(latest, latest.items[next]!)) focusInPane($, answerKey(latest, next))
+  if (next !== -1 && isOpen(latest, latest.items[next]!)) focusInPane($, answerKey(latest, next))
+}
+
+/**
+ * In a framed pane (1.14.0), the card just graded brought to the body's top, so the next question stays in view over
+ * the field the footer holds; the score once the quiz is done. Unframed, the engine keeps the held field in view.
+ */
+async function revealGraded($: EngineInterface, i: number): Promise<void> {
+  if (!paneFramed) return
+  const latest = await lastQuiz($)
+  if (!latest) return
+  revealInPane($, latest.items.every(one => one.result !== undefined) ? 'quiz-score' : `quiz-${i}`, 'start', personScrolls)
 }
 
 /** The quiz as it stands now, in the session and the store. */
@@ -6048,7 +6066,9 @@ export const register: Register = (on, options) => {
     const marks = cleanTeamTerms(await read($, teamTerms), map)
     const canQuiz = hasConcepts || unmet.length > 0
     // What s asks before a quiz's first, as makeQuiz fills it: the places the review leaves free go to the terms not met.
-    const quizStart = quizStartText(teamSlots(unmet.length, filled), Object.values(index).filter(one => !isKnown(one)).length)
+    const startSlots = teamSlots(unmet.length, filled)
+    const startLive = Object.values(index).filter(one => !isKnown(one)).length
+    const quizStart = (isDue: boolean) => paneQuizStart(startSlots, startLive, isDue)
     const isAdded = (item: LearnQuizItem) => isTeamAdded(item, index, map)
     // Each question missed: its concept's count as the next quiz will go by it (1.10.0 G1, gradeAfter), so its line
     // promises a worked example only where its branch asks one and a quiz its samples measured can (afterNow). Looked
@@ -6117,24 +6137,23 @@ export const register: Register = (on, options) => {
     let field: { key: string; button: string; label: string } | undefined
     // A written note's w pressed once: its line takes the key line's place (pressRewrite).
     let isArmed = false
-    const q = (label: string): FooterPart => ({
-      text: `q: ${label}`,
-      node: (
-        <Box key="footer-review">
-          <Button key="review" hotkey="q" plain variant="primary" label={label} onPress={() => reviewNow($, cfg)}>
-            {caps.glyph ? <Text bold>{label}</Text> : null}
-          </Button>
-        </Box>
-      ),
-    })
+    const q = (label: string): FooterPart => primaryPart('review', 'q', label, () => reviewNow($, cfg), caps, el)
+    // The quiz view's body, drawn once the frame is known (a short frame's compact card), and its rows after the footer.
+    let bodyFor: ((isFramed: boolean) => { body: JSX.Element; tail: JSX.Element | null }) | undefined
+    const quizParts = () => {
+      const parts = quizView($, cfg, current, run, canQuiz, now, review, list, isTerminalFocus, el, e.surface, slipOf, quizStart, isAdded, afterOf, {
+        caps,
+        bodyRows: e.props.scroll.bodyRows,
+        left,
+      })
+      return { context: quizContext(current, review, now, caps, el), footer: parts.footer, bodyFor: parts.bodyFor }
+    }
 
     if (!note) {
       // No note in this project yet: concepts learned elsewhere, and a quiz on them, are still one key away; so are the
       // team's terms (1.7.0 D6), its rules read said only when it has none to practise (or nothing was read at all).
       if (shown === 'quiz') {
-        context = quizContext(current, review, now, caps, el)
-        body = quizView($, cfg, current, run, canQuiz, now, review, list, isTerminalFocus, el, e.surface, slipOf, quizStart, isAdded, afterOf)
-        if (left > 0) footer = [q(`복습 ${left}개 시작`)]
+        ;({ context, footer, bodyFor } = quizParts())
       } else if (shown === 'concepts') {
         context = conceptsContext(index, now, stats, caps, el)
         body = conceptsView($, index, map, list, now, cfg.isAutoSave, stats, review.left, el, slipRecord, team, marks)
@@ -6172,9 +6191,7 @@ export const register: Register = (on, options) => {
               },
             ]
       if (shown === 'quiz') {
-        context = quizContext(current, review, now, caps, el)
-        body = quizView($, cfg, current, run, canQuiz, now, review, list, isTerminalFocus, el, e.surface, slipOf, quizStart, isAdded, afterOf)
-        if (left > 0) footer = [q(`복습 ${left}개 시작`)]
+        ;({ context, footer, bodyFor } = quizParts())
       } else if (shown === 'concepts') {
         context = conceptsContext(index, now, stats, caps, el)
         body = conceptsView($, index, map, list, now, cfg.isAutoSave, stats, review.left, el, slipRecord, team, marks)
@@ -6223,7 +6240,8 @@ export const register: Register = (on, options) => {
     }
 
     // The ring's place from what this drawing holds, for the key line; the key line itself is drawn last.
-    if (isTerminal) drawnKeys = keysIn([tabs, context, body, ...footer.map(part => part.node)])
+    const variants = bodyFor ? [bodyFor(true), bodyFor(false)] : []
+    if (isTerminal) drawnKeys = keysIn([tabs, context, body, ...variants.flatMap(one => [one.body, one.tail]), ...footer.map(part => part.node)])
     const ringNow = ringState()
     if (isTerminal) drawnRing = ringNow
     const keys: FooterPart | null =
@@ -6252,6 +6270,7 @@ export const register: Register = (on, options) => {
       1
     const isFramed = isTerminal && (e.props.placement === 'dock' || e.props.placement === 'full') && caps.scroll && e.props.scroll.bodyRows - fixed >= 8
     if (isTerminal) paneFramed = isFramed
+    const drawn = bodyFor ? variants[isFramed ? 0 : 1]! : { body, tail: null }
     const rule = isTerminal ? (
       <Text dimColor wrap="truncate-end">
         {'─'.repeat(Math.max(1, columns))}
@@ -6268,13 +6287,14 @@ export const register: Register = (on, options) => {
         {isFramed ? (
           <Box overflowY="scroll" flexDirection="column">
             {liveFiles}
-            {body}
+            {drawn.body}
           </Box>
         ) : (
-          body
+          drawn.body
         )}
         {rule}
         {footer.map(part => part.node)}
+        {drawn.tail}
         {keys?.node}
       </Box>
     )
@@ -6460,13 +6480,15 @@ function quizContext(current: Quiz | null, review: { due: number }, now: number,
   }
   const graded = items.filter(item => item.result !== undefined).length
   const day = stamp(current.at).day === stamp(now).day ? '' : ` · ${when(current.at, now)}`
+  const far = graded === items.length ? '다 풀었습니다' : `${graded}/${items.length} 채점`
   return (
     <Box key="context">
       <Text wrap="truncate-end" {...oneLine(caps)}>
         <Text bold>{title}</Text>
         <Text dimColor>
           {' '}
-          · {graded}/{items.length} 채점{day}{' '}
+          · {far}
+          {day}{' '}
         </Text>
         {items.map((item, i) => (
           <Text
@@ -6747,6 +6769,8 @@ async function pressNew($: EngineInterface, cfg: Config): Promise<void> {
   const isLeft = current?.items.some(item => item.result === undefined) ?? false
   if (current && isLeft && (await read($, quizRun)).armedNew !== current.at) {
     await update($, quizRun, run => ({ ...run, armedNew: current.at }))
+    // In a frame the pair is at the body's end: shown, the notice under the button.
+    if (paneFramed) revealInPane($, 'quiz-new-row', 'nearest', personScrolls)
     return
   }
   await startQuiz($, cfg)
@@ -8260,21 +8284,94 @@ function paneTeamLeft(unmet: readonly Pick<TeamTerm, 'name'>[]): string {
 }
 
 /**
- * The quiz, one question at a time, each titled with its kind (예측 · 왜 ·
- * 바꿔 보기): the learner types an answer for Claude to grade (i, Enter),
- * after a hint (h) if they like. A first try short of right gets a question
- * asked back and a field for one try again, the answer (a, graded as the first
- * try was) and f (맞았는데요) under it. Where no field is drawn (the mobile
- * app), or a grade did not come back, the answer (a) shows for the learner to
- * grade themselves (o, x). A wrong one comes first next time. The questions
- * already graded stay above as one line each, the last one Claude graded
- * opened up (unless a try again is on show), with the note that taught its
- * concept (n) when it was wrong and the pane holds that note. `start`: what
- * s says it asks before a quiz's first (quizStartText, 1.7.0 D6: the team
- * terms not met yet in the places the review leaves free). `afterOf`: the
- * misses running after which question i's concept is asked by a worked example
- * next (gradeAfter, 1.10.0 G1), so its line promises one only where its branch
- * asks it so, and its base first (1.10.0 G4) only where the code branch does.
+ * The quiz's kinds as the pane titles a question (1.14.0): what to do, not the kind's name. KIND_LABEL stays what the
+ * replies and the prompts say.
+ */
+const KIND_PANE: Readonly<Record<keyof typeof KIND_LABEL, string>> = { predict: '결과 맞히기', why: '이유 설명', modify: '코드 고치기' }
+/** Claude's own grade as the pane names it once the learner turned it (1.14.0, `Claude의 처음 채점`). */
+const VERDICT_WORD: Readonly<Record<keyof typeof VERDICT_TEXT, string>> = { right: '맞음', partial: '거의 맞음', wrong: '틀림' }
+/** The quiz start's second line (1.14.0): why to recall first, in one short dim sentence. */
+const QUIZ_TIP = '먼저 떠올려 적어 보면 더 오래 기억합니다.'
+/** The quiz view with nothing to ask yet (NO_CONCEPTS_FOR_QUIZ stays the replies'). */
+const NO_QUIZ_TITLE = '아직 퀴즈로 낼 개념이 없습니다'
+const NO_QUIZ_WHY = '노트가 쓰이면 배울 개념이 모여 퀴즈가 됩니다.'
+/** Every concept known, as the pane says it (ALL_KNOWN_TEXT stays what the quiz run holds and the replies say). */
+const PANE_ALL_KNOWN = '모든 개념이 아는 개념이라 낼 문제가 없습니다 · 되돌리려면 /learn 모른다 개념이름'
+/** The graded card's details unfolded in a short framed pane (1.14.0, `자세히 보기`): `<quiz at>:<i>`, in memory only. */
+const quizMore = new Set<string>()
+/** The answer Claude is grading now, for the pane to keep in sight meanwhile (1.14.0): in memory only. */
+let quizChecking: { at: number; i: number; text: string } | undefined
+
+/**
+ * What the quiz start says it asks (1.14.0), the pane's twin of quizStartText (kept as it is for what else reads it)
+ * with the same numbers: the concepts alone, the team terms alone, or both. `isDue`: today's review has questions,
+ * so the concepts are the ones to review, not all learned.
+ */
+function paneQuizStart(slots: number, live: number, isDue: boolean): string {
+  const concepts = isDue ? '복습할 개념' : '배운 개념'
+  if (slots === 0) return `${concepts}으로 내 코드에서 3문제를 냅니다.`
+  if (slots >= 3 || live === 0) return `이 저장소의 팀 용어로 ${slots}문제를 냅니다.`
+  return `${concepts}과 팀 용어로 ${Math.min(3, live + slots)}문제를 냅니다.`
+}
+
+/** A quiz run's error as the pane says it in the footer (1.14.0): a grade that failed says how to send it again. */
+function paneQuizError(error: string, isRetry: boolean): string {
+  if (error === ALL_KNOWN_TEXT) return PANE_ALL_KNOWN
+  if (isRetry && error.startsWith('채점하지 못했습니다')) return `${error.replace(/[.\s]*(?:잠시 뒤 다시 해 보세요)?[.\s]*$/, '')} · Enter로 다시`
+  return error
+}
+
+/** A graded question's help after its word, as the pane says it (1.14.0; helpText stays the replies'). */
+function paneHelpText(item: LearnQuizItem): string {
+  return helpText(item).replace(' · 힌트 봄', ' · 힌트 사용').replace(' · 풀이 봄', ' · 풀이 보고').replace(' · 되짚어 맞힘', ' · 두 번째에').replace(' · 정답 봄', ' · 정답 보고 매김')
+}
+
+/** What stands over a question waiting for its try again, as the pane says it (firstTryHead stays the replies'). */
+function paneFirstHead(first: LearnQuizFirstTry): string {
+  if (isBlankAnswer(first.mine)) return '힌트를 보고 한 번 더 떠올려 보세요'
+  return first.verdict === 'partial' ? '△ 방향은 맞습니다 · 한 번 더 떠올려 보세요' : '✗ 아직입니다 · 한 번 더 떠올려 보세요'
+}
+
+/**
+ * What a finished quiz did with its misses (missesText), as the pane says it under the score (1.14.0): what comes
+ * back first, as sentences; the spacing of the ones right with help is the replies' alone (no learning theory here).
+ */
+function paneMisses(items: readonly LearnQuizItem[]): string | undefined {
+  const parts = missesText(items, '\n')
+    .split('\n')
+    .filter(part => part !== '' && !part.includes('같은 간격'))
+  return parts.length === 0 ? undefined : parts.map(part => `${part.replace('다음 퀴즈에', '다음 복습에')}.`).join(' ')
+}
+
+/** A Button the footer holds as its view's one next step (1.14.0): plain, `variant` primary, its words bold. */
+function primaryPart(key: string, hotkey: string, label: string, onPress: () => unknown, caps: PaneCaps, el: ElementTable): FooterPart {
+  const { Box, Text, Button } = el
+  return {
+    text: `${hotkey}: ${label}`,
+    node: (
+      <Box key={`footer-${key}`}>
+        <Button key={key} hotkey={hotkey} plain variant="primary" label={label} onPress={() => void onPress()}>
+          {caps.glyph ? <Text bold>{label}</Text> : null}
+        </Button>
+      </Box>
+    ),
+  }
+}
+
+/**
+ * The quiz view (1.14.0: split between the body and the footer). In the body: before a quiz, what it asks; one
+ * question at a time, titled with what to do (결과 맞히기 · 이유 설명 · 코드 고치기); the questions graded above as
+ * one row each (`✓ 1. 개념 · 맞힘 · 두 번째에`), the last one Claude graded opened up as a card (unless a try again is
+ * on show): the learner's answer, Claude's words, the answer, the slip, with the note that taught a concept missed (n)
+ * and f to turn the grade (a grade turned shows Claude's first one under it, so no word contradicts the mark). In a
+ * short framed pane the card is compact, its details one press away (`자세히 보기`, in memory only). A finished quiz
+ * has its score first. In the footer: the run's error, the answer field (Enter; the try again's own after a first try
+ * short of right: Claude's question is in the body) and its row of keys right under it (h, the hint; a, the answer,
+ * its cost in its name; f), or the one next step (q for today's review, else s) before a quiz and once it is done.
+ * Mid-quiz, s (a new quiz, two presses while questions are left) is at the body's end in a frame and after the footer
+ * otherwise, never between a question and its field. Where no field is drawn (the mobile app), how to be graded in the
+ * conversation, and the answer for grading by hand (o, x). `start`: what the start says it asks (paneQuizStart).
+ * `afterOf`: the misses after which question i's concept is asked by a worked example next (gradeAfter, 1.10.0 G1).
  */
 function quizView(
   $: EngineInterface,
@@ -8289,240 +8386,405 @@ function quizView(
   el: ElementTable,
   surface: RenderSurface,
   slipOf: (key: string) => LearnSlip | undefined = () => undefined,
-  start = quizStartText(0, 0),
+  start: (isDue: boolean) => string = isDue => paneQuizStart(0, 0, isDue),
   isAdded: (item: LearnQuizItem) => boolean = () => false,
   afterOf: (i: number) => Afters = () => NO_AFTERS,
-) {
+  look: { caps: PaneCaps; bodyRows: number; left: number } = { caps: { scroll: false, maxLines: false, glyph: false }, bodyRows: 40, left: 0 },
+): { footer: FooterPart[]; bodyFor: (isFramed: boolean) => { body: JSX.Element; tail: JSX.Element | null } } {
   const { Box, Text, Markdown, Button } = el
+  const Progress = el.Progress as ElementConstructor<ProgressProps> | undefined
   // The mobile app draws no text field yet: there the answer is shown and graded by hand.
   const Input = fieldOf(el, surface)
   const items = current?.items ?? []
   const graded = items.filter(item => item.result !== undefined)
   const right = graded.filter(item => item.result === 'right').length
   const at = items.findIndex(item => item.result === undefined)
+  const isDone = items.length > 0 && at === -1
+  const isChecking = (run.checking ?? null) !== null
   // The answer graded last, when Claude graded it, stays open with its feedback until the next one is graded,
   // or a try again is on show (its f is the try's own).
   const lastAt = graded.length === 0 ? -1 : items.indexOf(graded.reduce((a, b) => ((b.gradedAt ?? 0) >= (a.gradedAt ?? 0) ? b : a)))
   const opened = lastAt !== -1 && items[lastAt]?.verdict !== undefined && items[at]?.firstTry === undefined ? lastAt : -1
   const fieldKey = (i: number) => quizFieldKey(current?.at ?? 0, i)
-  // The note that taught a concept answered wrong, where this pane has it: n there, once Tab has left the next field.
+  // The note that taught a concept answered wrong, where this pane has it: n on its card.
   const taughtOf = (item: LearnQuizItem) => (item.result === 'wrong' && item.noteId !== undefined && list.some(note => note.id === item.noteId) ? item.noteId : undefined)
-  const isTaughtOpen = opened !== -1 && taughtOf(items[opened]!) !== undefined
-  return (
-    <Box flexDirection="column">
-      {/* Its title, how far and its day are the context row's (quizContext, 1.14.0). */}
-      {hasConcepts && !run.isMaking && (run.checking ?? null) === null && (
-        <Box>
-          <Button key="quiz-new" hotkey="s" plain label={current ? '새 문제 받기' : '퀴즈 시작'} onPress={() => void pressNew($, cfg)} />
-        </Box>
-      )}
-      {current && run.armedNew === current.at && items.length > graded.length && !run.isMaking && (
-        <Text color="yellow" wrap="wrap">
-          풀던 문제 {items.length - graded.length}개가 남았습니다 · s를 한 번 더 누르면 새 문제를 받습니다
-        </Text>
-      )}
-      {!hasConcepts && <Text dimColor>{NO_CONCEPTS_FOR_QUIZ}</Text>}
-      {hasConcepts && items.length === 0 && !run.isMaking && (
-        <Text dimColor wrap="wrap">
-          {start} · 먼저 떠올려 적어 보세요. 틀린 답을 바로잡을 때 더 오래 남습니다
-          {Input ? " · 모르면 '모르겠어요'라고 적고 Enter" : ''}
-        </Text>
-      )}
-      {run.isMaking && <Text color="cyan">문제를 만드는 중입니다…</Text>}
-      {run.error !== null && (
-        <Text color="red" wrap="wrap">
-          {run.error}
-        </Text>
-      )}
-      {items.map((item, i) => {
-        if (item.result !== undefined) {
-          const mark = <Text color={item.result === 'right' ? 'green' : item.verdict === 'partial' ? 'yellow' : 'red'}>{resultMark(item)}</Text>
-          if (i !== opened) {
-            return (
-              <Text key={`quiz-${i}`} wrap="truncate-end">
-                {mark}
-                <Text dimColor>
-                  {' '}
-                  {i + 1}. {item.name}
-                  {helpText(item)}
-                </Text>
-              </Text>
-            )
-          }
-          // Answered wrong (or partly right): back to the note that taught it, where r walks its code through.
-          const taught = taughtOf(item)
-          const isElsewhere = item.result === 'wrong' && item.noteId !== undefined && taught === undefined
-          // What the grade did with its concept's slip (1.7.0), dim under the feedback; green once one asked again is mended.
-          const record = slipOf(item.key)
-          // A worked example is promised only where its concept's branch asks one (1.10.0 G1, gradeAfter).
-          const { after, baseAfter } = afterOf(i)
-          const notice = slipNotice(item, record, isHelpedGrade(item), after, build.isBaseAsked, baseAfter)
-          // A team term this grade put in the concept index (1.7.0 D6); a miss's place in the next quiz unless the notice says it.
-          const added = isAdded(item) ? teamAddedText(isFullMiss(item) && !notice) : undefined
-          return (
-            <Box key={`quiz-${i}`} flexDirection="column" marginTop={1}>
-              <Text wrap="truncate-end">
-                {mark}
-                <Text dimColor>
-                  {' '}
-                  {i + 1}. {item.name}
-                  {helpText(item)} · 방금 채점
-                </Text>
-              </Text>
-              <Markdown text={`**${VERDICT_TEXT[item.verdict ?? 'wrong']}** ${item.feedback ?? ''}${isTurned(item) ? ` _(내가 ${item.result === 'right' ? '맞힘' : '틀림'}으로 바꿈)_` : ''}`} />
-              {added && (
-                <Text dimColor wrap="wrap">
-                  {added}
-                </Text>
-              )}
-              {notice && (
-                <Text color={notice.kind === 'fixed' ? 'green' : undefined} dimColor={notice.kind !== 'fixed'} wrap="wrap">
-                  {notice.kind === 'again' && isWorkedNext(record, item, after)
-                    ? `${notice.text}${taught ? ' · n: 이 개념을 배운 노트' : ''} · ${workedNextText(record, build.isBaseAsked, baseAfter)}`
-                    : notice.kind === 'again' && taught
-                      ? `${notice.text} · n: 이 개념을 배운 노트 · 거기서 r로 따라가기`
-                      : notice.text}
-                </Text>
-              )}
-              {item.mine !== undefined && (
-                <Text dimColor wrap="wrap">
-                  내 답: {item.mine}
-                </Text>
-              )}
-              <Text color="green">정답</Text>
-              <Markdown text={answerShown(item)} />
-              <Box flexWrap="wrap" columnGap={2}>
-                {taught && <Button key="quiz-note" hotkey="n" plain label="이 개념을 배운 노트" onPress={() => openTaughtNote($, taught)} />}
-                <Button
-                  key="quiz-flip"
-                  hotkey="f"
-                  plain
-                  dimColor
-                  label={`채점 바꾸기 (${item.result === 'right' ? '틀림으로' : '맞힘으로'})`}
-                  onPress={() => flipGrade($, cfg, i)}
-                />
-              </Box>
-              {isElsewhere && (
-                <Text dimColor wrap="wrap">
-                  이 개념을 배운 노트는 이 패널에 없습니다 · /learn 찾기 {item.name}
-                </Text>
-              )}
-            </Box>
-          )
-        }
-        if (i !== at || !current) return null
-        const first = item.firstTry
-        // An answer that did not go in stays in the field; one whose grade did not come back may have its answer seen and graded by hand.
-        const draft = isDraftOf(run, current.at, i) ? run.draft!.text : ''
-        const isUngraded = isDraftOf(run, current.at, i) && run.draft!.isFailed === true
-        return (
-          <Box key={`quiz-${i}`} flexDirection="column" marginTop={1}>
-            <Text bold>
-              문제 {i + 1}/{items.length}
-              {rungName(item) ? ` · ${rungName(item)}` : ''}
-              {item.team ? ' · 팀 용어' : ''}
-              {item.kind !== undefined ? ` · ${KIND_LABEL[item.kind]}` : ''}
-            </Text>
-            {item.teamCode && (
-              <Text dimColor wrap="truncate-end">
-                {teamCodeHead(item.teamCode)}
-              </Text>
-            )}
-            {item.isBase === true && items[i + 1] !== undefined && (
-              <Text dimColor wrap="wrap">
-                {BASE_LEAD}
-              </Text>
-            )}
-            <Markdown text={item.question} />
-            {item.hint !== undefined && item.isHinted === true && first?.nudge !== item.hint && (
-              <Box flexDirection="column">
-                <Text color="yellow">힌트</Text>
-                <Markdown text={item.hint} />
-              </Box>
-            )}
-            {isAnswerShown(current, item) ? (
-              <Box flexDirection="column" marginTop={1}>
-                <Text color="green">정답</Text>
-                <Markdown text={answerShown(item)} />
-                <Text dimColor>개념: {item.name}</Text>
-                <Box flexWrap="wrap" columnGap={2} marginTop={1}>
-                  <Button key="quiz-right" hotkey="o" plain label="맞혔어요" onPress={() => gradeQuiz($, cfg, i, 'right')} />
-                  <Button key="quiz-wrong" hotkey="x" plain label="틀렸어요" onPress={() => gradeQuiz($, cfg, i, 'wrong')} />
-                </Box>
-              </Box>
-            ) : run.checking === i ? (
-              <Text color="cyan">채점하는 중입니다…</Text>
-            ) : first !== undefined ? (
-              <Box flexDirection="column" marginTop={1}>
-                <Text color={first.verdict === 'partial' || isBlankAnswer(first.mine) ? 'yellow' : 'red'} wrap="wrap">
-                  {firstTryHead(first)}
-                </Text>
-                {!isBlankAnswer(first.mine) && (
-                  <Text dimColor wrap="wrap">
-                    내 답: {first.mine}
-                  </Text>
-                )}
-                {first.feedback !== '' && <Markdown text={first.feedback} />}
-                <Markdown text={`**${nudgeLabel(first)}:** ${first.nudge}`} />
-                {Input && (
-                  <Input
-                    key={`${fieldKey(i)}-again`}
-                    autoFocus
-                    label="내 답 (한 번 더)"
-                    placeholder="고쳐 적기"
-                    submitLabel="다시 채점"
-                    value={draft}
-                    onSubmit={value => void checkAnswer($, cfg, i, value)}
-                  />
-                )}
-                <Box flexWrap="wrap" columnGap={2}>
-                  <Button key="quiz-answer" hotkey="a" plain label="정답 보기" onPress={() => answerInPane($, cfg, i)} />
-                  {!isBlankAnswer(first.mine) && <Button key="quiz-flip" hotkey="f" plain dimColor label="맞았는데요" onPress={() => flipGrade($, cfg, i)} />}
-                  {!Input && <Text dimColor>한 번 더: /learn 퀴즈 {i + 1} 새 답</Text>}
-                </Box>
-              </Box>
-            ) : (
-              <Box flexDirection="column" marginTop={1}>
-                {Input && (
-                  <Input
-                    key={fieldKey(i)}
-                    autoFocus
-                    label="내 답"
-                    placeholder="답 또는 모르겠어요"
-                    submitLabel="채점받기"
-                    value={draft}
-                    onSubmit={value => void checkAnswer($, cfg, i, value)}
-                  />
-                )}
-                <Box flexWrap="wrap" columnGap={2}>
-                  {item.hint !== undefined && item.isHinted !== true && <Button key="quiz-hint" hotkey="h" plain label="힌트" onPress={() => showHint($, i)} />}
-                  {/* Before one try the answer is only for grading by hand: where no field is drawn, or a grade did not come back. */}
-                  {(!Input || isUngraded) && <Button key="quiz-answer" hotkey="a" plain label="정답 보기" onPress={() => answerInPane($, cfg, i)} />}
-                  {!Input && <Text dimColor>먼저 스스로 답해 보세요</Text>}
-                </Box>
-              </Box>
-            )}
-          </Box>
-        )
-      })}
-      {items.length > 0 && at === -1 && (
-        <Box marginTop={1} flexDirection="column">
-          <Text bold wrap="wrap">
-            {items.length}문제 중 {right}개 맞혔습니다
-            <Text dimColor>
-              {missesText(items) ? ` · ${missesText(items)}` : ''} · {review.done ?? 's로 새 문제'}
-            </Text>
+  const asked = current && at !== -1 ? items[at]! : undefined
+  const isUngraded = current !== null && asked !== undefined && isDraftOf(run, current.at, at) && run.draft!.isFailed === true
+
+  // The footer: the run's error right over what it concerns (the field, or the button that failed).
+  const footer: FooterPart[] = []
+  if (run.error !== null && !(run.error === NO_CONCEPTS_FOR_QUIZ && !hasConcepts)) {
+    const text = paneQuizError(run.error, isUngraded)
+    footer.push({
+      text,
+      node: (
+        <Box key="quiz-error">
+          <Text color="red" wrap="wrap">
+            {text}
           </Text>
-          {review.graduated.length > 0 && (
-            <Text color="green" wrap="wrap">
-              졸업: {review.graduated.join(' · ')}
-              <Text dimColor> · 아는 개념으로 옮겨 복습에서 뺍니다</Text>
+        </Box>
+      ),
+    })
+  }
+  const mobileLine = (key: string, text: string) => ({
+    text,
+    node: (
+      <Box key={key}>
+        <Text dimColor wrap="wrap">
+          {text}
+        </Text>
+      </Box>
+    ),
+  })
+  if (asked && current && !isAnswerShown(current, asked)) {
+    const i = at
+    const first = asked.firstTry
+    const draft = isDraftOf(run, current.at, i) ? run.draft!.text : ''
+    if (run.checking === i) {
+      footer.push({
+        text: '⠋ 채점하는 중입니다',
+        node: <Box key="quiz-checking">{Progress ? <Progress label="채점하는 중입니다" color="cyan" /> : <Text color="cyan">채점하는 중입니다…</Text>}</Box>,
+      })
+    } else if (first !== undefined) {
+      if (Input) {
+        footer.push({
+          text: `한 번 더: ${draft || '고쳐 적기'} ⏎ 다시 채점`,
+          isField: true,
+          node: (
+            <Input
+              key={`${fieldKey(i)}-again`}
+              autoFocus
+              label="한 번 더"
+              placeholder="고쳐 적기"
+              submitLabel="다시 채점"
+              value={draft}
+              onSubmit={value => void checkAnswer($, cfg, i, value)}
+            />
+          ),
+        })
+      }
+      const isFlip = !isBlankAnswer(first.mine)
+      footer.push({
+        text: ['a: 정답 보기 (틀림으로 매김)', ...(isFlip ? ['f: 맞음으로 바꾸기'] : [])].join('  '),
+        node: (
+          <Box key="quiz-actions" flexWrap="wrap" columnGap={2}>
+            <Button key="quiz-answer" hotkey="a" plain label="정답 보기 (틀림으로 매김)" onPress={() => answerInPane($, cfg, i)} />
+            {isFlip && <Button key="quiz-flip" hotkey="f" plain dimColor label="맞음으로 바꾸기" onPress={() => flipGrade($, cfg, i)} />}
+          </Box>
+        ),
+      })
+      if (!Input) footer.push(mobileLine('quiz-elsewhere', `한 번 더: 대화창에 /learn 퀴즈 ${i + 1} 뒤 새 답`))
+    } else {
+      if (Input) {
+        footer.push({
+          text: `내 답 ${i + 1}: ${draft || '답 또는 모르겠어요'} ⏎ 채점받기`,
+          isField: true,
+          node: (
+            <Input
+              key={fieldKey(i)}
+              autoFocus
+              label={`내 답 ${i + 1}`}
+              placeholder="답 또는 모르겠어요"
+              submitLabel="채점받기"
+              value={draft}
+              onSubmit={value => void checkAnswer($, cfg, i, value)}
+            />
+          ),
+        })
+      } else {
+        footer.push(mobileLine('quiz-think', '먼저 머릿속으로 답해 보세요.'))
+        footer.push(mobileLine('quiz-elsewhere', 'Claude에게 채점받으려면 대화창에 번호와 답을 적습니다'))
+        footer.push(mobileLine('quiz-example', `예: /learn 퀴즈 ${i + 1} 안녕, 민수`))
+      }
+      const isHint = asked.hint !== undefined && asked.isHinted !== true
+      // Before one try the answer is only for grading by hand: where no field is drawn, or a grade did not come back.
+      const isSelf = !Input || isUngraded
+      if (isHint || isSelf) {
+        footer.push({
+          text: [...(isHint ? ['h: 힌트 보기'] : []), ...(isSelf ? ['a: 정답 보고 스스로 채점'] : [])].join('  '),
+          node: (
+            <Box key="quiz-actions" flexWrap="wrap" columnGap={2}>
+              {isHint && <Button key="quiz-hint" hotkey="h" plain label="힌트 보기" onPress={() => showHint($, i)} />}
+              {isSelf && <Button key="quiz-answer" hotkey="a" plain label="정답 보고 스스로 채점" onPress={() => answerInPane($, cfg, i)} />}
+            </Box>
+          ),
+        })
+      }
+    }
+  }
+  // The one next step before a quiz and once it is done: today's review while it has questions (`left`, none while a
+  // question waits for its answer: a quiz of another day waits on none), else a new quiz.
+  if (!run.isMaking && !isChecking) {
+    if (look.left > 0) footer.push(primaryPart('review', 'q', isDone ? `남은 복습 ${look.left}개 풀기` : `복습 ${look.left}개 시작`, () => reviewNow($, cfg), look.caps, el))
+    else if (hasConcepts && (items.length === 0 || isDone)) footer.push(primaryPart('quiz-new', 's', items.length === 0 ? '퀴즈 시작' : '새 문제 더 받기', () => pressNew($, cfg), look.caps, el))
+  }
+
+  // Mid-quiz, s and its notice: never between a question and its field.
+  const newRow =
+    hasConcepts && current && at !== -1 && !run.isMaking && !isChecking ? (
+      <Box key="quiz-new-row" flexDirection="column" marginTop={1}>
+        <Box>
+          <Button key="quiz-new" hotkey="s" plain dimColor label="새 문제로 바꾸기" onPress={() => void pressNew($, cfg)} />
+        </Box>
+        {run.armedNew === current.at && (
+          <Text color="yellow" wrap="wrap">
+            풀던 문제 {items.length - graded.length}개가 남았습니다 · s를 한 번 더 누르면 지금 문제를 두고 새 문제를 받습니다
+          </Text>
+        )}
+      </Box>
+    ) : null
+
+  const answerLine = (item: LearnQuizItem, key: string) => {
+    const shown = answerShown(item)
+    return shown.includes('\n') ? (
+      <Box key={key} flexDirection="column">
+        <Text color="green">정답</Text>
+        <Markdown text={shown} />
+      </Box>
+    ) : (
+      <Box key={key} columnGap={1}>
+        <Text color="green">정답:</Text>
+        <Markdown text={shown} />
+      </Box>
+    )
+  }
+
+  const row = (item: LearnQuizItem, i: number, isCard: boolean) => {
+    const said = resultMark(item)
+    const mark = said.slice(0, 1)
+    const word = said.slice(2)
+    return (
+      <Text key={`quiz-row-${i}`} wrap="truncate-end">
+        <Text color={item.result === 'right' ? 'green' : isPartly(item) ? 'yellow' : 'red'}>{mark}</Text>
+        <Text dimColor={!isCard}>
+          {' '}
+          {i + 1}. {item.name} · {word}
+          {isTurned(item) ? ' (내가 바꿈)' : ''}
+          {paneHelpText(item)}
+        </Text>
+      </Text>
+    )
+  }
+
+  const card = (item: LearnQuizItem, i: number, isFramed: boolean) => {
+    // Answered wrong (or partly right): back to the note that taught it, where r walks its code through.
+    const taught = taughtOf(item)
+    const isElsewhere = item.result === 'wrong' && item.noteId !== undefined && taught === undefined
+    const more = `${current?.at ?? 0}:${i}`
+    const isShortPane = isFramed && look.bodyRows < 30 && !isDone
+    const isShort = isShortPane && !quizMore.has(more)
+    // A grade turned: Claude's first one in its place, so no word under the mark says otherwise.
+    const turned = isTurned(item) ? (
+      <Text dimColor wrap="wrap">
+        Claude의 처음 채점: {VERDICT_WORD[item.verdict ?? 'wrong']}
+        {item.feedback ? ` · ${item.feedback}` : ''}
+      </Text>
+    ) : null
+    // A typed answer Claude graded right: no answer to read again.
+    const answer =
+      item.result === 'right' && item.mine !== undefined && !isTurned(item) ? (
+        <Text key="same" dimColor>
+          정답과 같습니다
+        </Text>
+      ) : (
+        answerLine(item, 'answer')
+      )
+    const buttons = (
+      <Box flexWrap="wrap" columnGap={2}>
+        {isShortPane && (
+          <Button
+            key="quiz-more"
+            plain
+            dimColor
+            label={isShort ? '자세히 보기' : '접기'}
+            onPress={() => {
+              if (!quizMore.delete(more)) quizMore.add(more)
+              redrawPane($)
+            }}
+          />
+        )}
+        {taught && <Button key="quiz-note" hotkey="n" plain label="배운 노트 보기" onPress={() => openTaughtNote($, taught)} />}
+        <Button key="quiz-flip" hotkey="f" plain dimColor label={item.result === 'right' ? '틀림으로 바꾸기' : '맞음으로 바꾸기'} onPress={() => flipGrade($, cfg, i)} />
+      </Box>
+    )
+    if (isShort) {
+      return (
+        <Box key={`quiz-${i}`} flexDirection="column">
+          {row(item, i, true)}
+          <Box flexDirection="column" marginLeft={2}>
+            {turned}
+            {answer}
+            {buttons}
+          </Box>
+        </Box>
+      )
+    }
+    // What the grade did with its concept's slip (1.7.0); green once one asked again is mended.
+    const record = slipOf(item.key)
+    // A worked example is promised only where its concept's branch asks one (1.10.0 G1, gradeAfter).
+    const { after, baseAfter } = afterOf(i)
+    const notice = slipNotice(item, record, isHelpedGrade(item), after, build.isBaseAsked, baseAfter)
+    // A team term this grade put in the concept index (1.7.0 D6); a miss's place in the next quiz unless the notice says it.
+    const added = isAdded(item) ? teamAddedText(isFullMiss(item) && !notice).replace('개념 모음', '개념 탭') : undefined
+    return (
+      <Box key={`quiz-${i}`} flexDirection="column">
+        {row(item, i, true)}
+        <Box flexDirection="column" marginLeft={2}>
+          {item.mine !== undefined && (
+            <Text dimColor wrap="wrap">
+              내 답: {item.mine}
+            </Text>
+          )}
+          {turned ?? (item.feedback ? <Markdown text={item.feedback} /> : null)}
+          {answer}
+          {added && (
+            <Text dimColor wrap="wrap">
+              {added}
+            </Text>
+          )}
+          {notice && (
+            <Text color={notice.kind === 'fixed' ? 'green' : undefined} dimColor={notice.kind !== 'fixed'} wrap="wrap">
+              {notice.kind === 'again' && isWorkedNext(record, item, after)
+                ? `${notice.text} · ${workedNextText(record, build.isBaseAsked, baseAfter)}`
+                : notice.kind === 'again' && taught
+                  ? `${notice.text} · 배운 노트에서 따라가 보세요`
+                  : notice.text}
+            </Text>
+          )}
+          {buttons}
+          {isElsewhere && (
+            <Text dimColor wrap="wrap">
+              이 개념을 배운 노트는 이 패널에 없습니다 · /learn 찾기 {item.name}
             </Text>
           )}
         </Box>
-      )}
-    </Box>
-  )
+      </Box>
+    )
+  }
+
+  const question = (item: LearnQuizItem, i: number) => {
+    const first = item.firstTry
+    const tags = [...(item.kind !== undefined ? [KIND_PANE[item.kind]] : []), ...(rungName(item) ? [rungName(item)!] : []), ...(item.team ? ['팀 용어'] : [])]
+    return (
+      <Box key={`quiz-${i}`} flexDirection="column">
+        <Text bold wrap={surface === 'mobile' ? 'truncate-end' : 'wrap'} {...(surface === 'mobile' ? oneLine(look.caps) : {})}>
+          문제 {i + 1}/{items.length}
+          {tags.map(tag => ` · ${tag}`).join('')}
+        </Text>
+        {item.teamCode && (
+          <Text dimColor wrap="truncate-end">
+            {teamCodeHead(item.teamCode)}
+          </Text>
+        )}
+        {item.isBase === true && items[i + 1] !== undefined && (
+          <Text dimColor wrap="wrap">
+            {BASE_LEAD}
+          </Text>
+        )}
+        <Markdown text={item.question} />
+        {item.hint !== undefined && item.isHinted === true && first?.nudge !== item.hint && (
+          <Box flexDirection="column">
+            <Text color="yellow">힌트</Text>
+            <Markdown text={item.hint} />
+          </Box>
+        )}
+        {current && isAnswerShown(current, item) ? (
+          <Box flexDirection="column" marginTop={1}>
+            {answerLine(item, 'answer')}
+            <Text dimColor>개념: {item.name}</Text>
+            <Text>내 생각과 같았나요?</Text>
+            <Box flexWrap="wrap" columnGap={2}>
+              <Button key="quiz-right" hotkey="o" plain label="맞혔어요" onPress={() => gradeQuiz($, cfg, i, 'right')} />
+              <Button key="quiz-wrong" hotkey="x" plain label="틀렸어요" onPress={() => gradeQuiz($, cfg, i, 'wrong')} />
+            </Box>
+          </Box>
+        ) : run.checking === i ? (
+          current && quizChecking?.at === current.at && quizChecking.i === i ? (
+            <Box marginTop={1}>
+              <Text dimColor wrap="wrap">
+                내 답: {quizChecking.text}
+              </Text>
+            </Box>
+          ) : null
+        ) : first !== undefined ? (
+          <Box flexDirection="column" marginTop={1}>
+            <Text color={first.verdict === 'partial' || isBlankAnswer(first.mine) ? 'yellow' : 'red'} wrap="wrap">
+              {paneFirstHead(first)}
+            </Text>
+            {!isBlankAnswer(first.mine) && (
+              <Text dimColor wrap="wrap">
+                내 첫 답: {first.mine}
+              </Text>
+            )}
+            {first.feedback !== '' && <Markdown text={first.feedback} />}
+            <Markdown text={`**${isBlankAnswer(first.mine) ? '힌트' : 'Claude의 질문'}:** ${first.nudge}`} />
+          </Box>
+        ) : null}
+      </Box>
+    )
+  }
+
+  const bodyFor = (isFramed: boolean) => {
+    const body = (
+      <Box flexDirection="column">
+        {/* Its title, how far and its day are the context row's (quizContext, 1.14.0). */}
+        {!hasConcepts && items.length === 0 && (
+          <Box flexDirection="column">
+            <Text bold>{NO_QUIZ_TITLE}</Text>
+            <Text dimColor wrap="wrap">
+              {NO_QUIZ_WHY}
+            </Text>
+          </Box>
+        )}
+        {hasConcepts && items.length === 0 && !run.isMaking && (
+          <Box flexDirection="column">
+            <Text wrap="wrap">{start(look.left > 0)}</Text>
+            <Text dimColor wrap="wrap">
+              {QUIZ_TIP}
+            </Text>
+          </Box>
+        )}
+        {run.isMaking && (
+          <Box key="quiz-making">{Progress ? <Progress label="문제를 만드는 중입니다" color="cyan" /> : <Text color="cyan">문제를 만드는 중입니다…</Text>}</Box>
+        )}
+        {isDone && (
+          <Box key="quiz-score" flexDirection="column" marginBottom={1}>
+            <Text bold color={right === items.length ? 'green' : undefined} wrap="wrap">
+              {items.length}문제 중 {right}개 맞혔습니다
+            </Text>
+            {paneMisses(items) && (
+              <Text dimColor wrap="wrap">
+                {paneMisses(items)}
+              </Text>
+            )}
+            {review.graduated.length > 0 && (
+              <Text color="green" wrap="wrap">
+                다 익힘: {review.graduated.join(' · ')}
+                <Text dimColor> · 복습에서 뺍니다</Text>
+              </Text>
+            )}
+            {review.done && (
+              <Text dimColor wrap="wrap">
+                {review.done}
+              </Text>
+            )}
+          </Box>
+        )}
+        {items.map((item, i) => {
+          if (item.result !== undefined) return i === opened ? card(item, i, isFramed) : row(item, i, false)
+          if (i !== at || !current) return null
+          return (
+            <Box key={`quiz-q-${i}`} flexDirection="column" marginTop={graded.length > 0 ? 1 : 0}>
+              {question(item, i)}
+            </Box>
+          )
+        })}
+        {isFramed && newRow}
+      </Box>
+    )
+    return { body, tail: isFramed ? null : newRow }
+  }
+  return { footer, bodyFor }
 }
 
 /** The latest notes in the pane (at most three) that taught the concept under `key`, merged names included. */

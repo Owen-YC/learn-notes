@@ -1019,3 +1019,12 @@ export async function rewrite(ui: { press: (query: { key: string }) => Promise<u
   await ui.press({ key: 'write' })
   await ui.press({ key: 'write' })
 }
+
+/**
+ * The quiz view's button that makes a quiz (1.14.0): before a quiz and once it is done the view draws one, q for
+ * today's review while it has questions, else s; mid-quiz, s. Both make the quiz with startQuiz.
+ */
+export async function pressStart(ui: { find: (query: { type: 'Button'; key: string }) => Promise<unknown>; press: (query: { key: string }) => Promise<unknown> }): Promise<void> {
+  const isNew = (await ui.find({ type: 'Button', key: 'quiz-new' })) !== undefined
+  await ui.press({ key: isNew ? 'quiz-new' : 'review' })
+}
