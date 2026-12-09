@@ -94,6 +94,7 @@ import {
   world,
   contextOf,
   keyLineOf,
+  rewrite,
 } from './flowkit'
 
 
@@ -204,7 +205,7 @@ test('a rewrite that fails leaves the written note as it was, in the pane, the s
   const before = w.journal().length
   w.model = 'error'
   const ui = await pane($)
-  await ui.press({ key: 'write' })
+  await rewrite(ui)
   await w.clock.settle()
   expect(await ui.find({ type: 'Markdown', text: /let을 const로/ })).toBeDefined()
   expect(w.toasts.at(-1)).toContain('노트를 다시 쓰지 못했습니다: 서버가 붐빕니다')
@@ -272,7 +273,7 @@ test('with autoSave off no file is written, and /learn save says a note is saved
   expect(w.journal()).toHaveLength(0)
   // A rewrite writes none either: autoSave off means no journal, and nothing is left to save later.
   const ui = await pane($)
-  await ui.press({ key: 'write' })
+  await rewrite(ui)
   await w.clock.settle()
   await ui.unmount()
   expect(w.models).toHaveLength(2)
@@ -400,7 +401,8 @@ test('the pane walks note → before/after → concepts on keys 1 to 4, the chan
 
     await ui.press({ key: 'view-split' })
     expect(await ui.find({ type: 'Text', text: '▸ 바뀐 코드' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /바뀐 줄은 −·\+로, 그 줄에서 바뀐 낱말은 굵게/ })).toBeDefined()
+    // 1.14.0: how to read the marks once, at the view's end.
+    expect(await ui.find({ type: 'Text', text: '− 바뀌기 전 줄 · + 바뀐 뒤 줄 · 굵은 낱말이 바뀐 곳' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /− 전 · 1~2행/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\+ 후 · 1~2행/ })).toBeDefined()
     // The unchanged line is dim on both sides; the changed one is marked, only the word that changed in bold.
@@ -730,19 +732,20 @@ test('concepts add up across notes, reach the model and the pane, and land in co
   expect(index['c:복합할당']!.count).toBe(1)
 
   const ui = await pane($)
-  expect(await ui.find({ type: 'Text', text: /새로 배운 개념 복합 할당$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /다시 만난 개념 for\.\.\.of 반복문 ×2$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /새로 배운 개념: 복합 할당$/ })).toBeDefined()
+  // 1.14.0: the note's 배울 개념 marks for...of (복습) already, so no line says it again.
+  expect(await ui.find({ type: 'Text', text: /다시 만난 개념/ })).toBeUndefined()
   await ui.press({ key: 'view-concepts' })
   // One context row under the tabs (1.14.0): how many, the week's new ones, the run of days (the quiz's answers once there are any).
   expect(await contextOf(ui)).toBe('배운 개념 3개 · 최근 7일 새로 3개 · 1일째 연속')
-  expect(await ui.find({ type: 'Text', text: /for\.\.\.of 반복문 ×2/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /for\.\.\.of 반복문 {2}2번 만남/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /요청:/ })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'prev' })).toBeUndefined()
 
   // The first note, seen now, still says it taught for...of first (concepts → note).
   await ui.press({ key: 'view-note' })
   await ui.press({ key: 'prev' })
-  expect(await ui.find({ type: 'Text', text: /새로 배운 개념 for\.\.\.of 반복문 · 기본 매개변수$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /새로 배운 개념: for\.\.\.of 반복문 · 기본 매개변수$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /다시 만난 개념/ })).toBeUndefined()
   await ui.unmount()
 
@@ -765,7 +768,7 @@ test('rewriting a note counts only the concepts that changed', async ($, on) => 
 
   w.answer = CONCEPT_NOTE(['for...of 반복문', '화살표 함수'])
   const ui = await pane($)
-  await ui.press({ key: 'write' })
+  await rewrite(ui)
   await w.clock.settle()
   await ui.unmount()
 
@@ -953,7 +956,7 @@ test('a concept met once and not since comes back for review, and the reminder s
   expect(await ui.findAll({ type: 'Button', key: 'review' })).toHaveLength(1)
   expect((await ui.find({ type: 'Button', key: 'view-note', text: '노트' }))?.props.hotkey).toBe('1')
   // Learned just now and never quizzed: due tomorrow, said as never recalled yet.
-  expect(await ui.find({ type: 'Text', text: /for\.\.\.of 반복문 ×1 · 아직 떠올려 본 적 없음 · 최근 오늘$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^for\.\.\.of 반복문 {2}1번 만남 · 아직 퀴즈 전 · 최근 오늘$/ })).toBeDefined()
   await ui.unmount()
   const listed = (await learn($, 'concepts')).text
   expect(listed).toContain('복습할 개념 1개: 클로저')
@@ -1022,7 +1025,7 @@ test('/learn merge folds one concept into another, and later notes count under t
   const ui = await pane($)
   await ui.press({ key: 'prev' })
   await ui.press({ key: 'prev' })
-  expect(await ui.find({ type: 'Text', text: /새로 배운 개념 구조 분해 할당$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /새로 배운 개념: 구조 분해 할당$/ })).toBeDefined()
   await ui.unmount()
   expect(w.files.get('/home/u/.claude/learning-notes/concepts.md')).toContain('| 구조 분해 할당 | 3 |')
 
@@ -1125,7 +1128,7 @@ test('rewriting an old note after a merge counts its concept once (review R1/R13
   w.answer = CONCEPT_NOTE(['Destructuring'])
   const ui = await pane($)
   await ui.press({ key: 'prev' })
-  await ui.press({ key: 'write' })
+  await rewrite(ui)
   await w.clock.settle()
   await ui.unmount()
   const index = store.get('concepts') as Record<string, { count: number }>
@@ -1487,7 +1490,7 @@ test('/learn quiz asks about concepts due for review; 정답 shows the answers a
   await ui.press({ key: 'view-concepts' })
   expect(await ui.find({ type: 'Text', text: /클로저/ })).toBeDefined()
   // Dates without times, so a 56-column pane keeps the review: quizzed today.
-  expect(await ui.find({ type: 'Text', text: /클로저 ×1 · 다음 복습 .* · 퀴즈 오늘$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /클로저 {2}1번 만남 · .* 복습 · 최근 .* · 퀴즈 오늘$/ })).toBeDefined()
   await ui.press({ key: 'view-note' })
   expect(await contextOf(ui)).toBe('이 폴더의 노트는 아직 없습니다')
   expect(await ui.find({ type: 'Text', text: 'Claude에게 파일을 만들거나 고쳐 달라고 해 보세요.' })).toBeDefined()
@@ -1720,7 +1723,7 @@ test('the day\'s notes and answers make the run of days, shown in the concepts v
   await finish(w)
   // A rewrite is not a second note.
   const ui = await pane($)
-  await ui.press({ key: 'write' })
+  await rewrite(ui)
   await w.clock.settle()
   expect((store.get('activity') as Record<string, unknown>)['2026-10-03']).toEqual({ notes: 1, right: 0, wrong: 0 })
   await ui.press({ key: 'view-concepts' })
@@ -2328,7 +2331,7 @@ test('undoing a merge leaves every note counting under its own name again (revie
   expect((await learn($, 'merge 구조 분해 = Destructuring')).text).toContain('되돌렸습니다')
   // Rewriting the second note teaches what it taught before: nothing moves.
   const ui = await pane($)
-  await ui.press({ key: 'write' })
+  await rewrite(ui)
   await w.clock.settle()
   await ui.unmount()
   const index = indexIn(store) as Record<string, { name: string; count: number }>
@@ -2497,7 +2500,7 @@ test('questions under two notes are answered each in its own place (review)', as
   expect(first).not.toBe(second)
   void ui.input({ key: first, text: '첫 노트 질문' })
   await w.clock.advance(1)
-  expect(await ui.find({ type: 'Text', text: '답을 쓰는 중입니다…' })).toBeDefined()
+  expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '답을 쓰는 중입니다', color: 'cyan' })
   w.release()
   await w.clock.settle()
   expect(await ui.find({ type: 'Text', text: '질문 · 첫 노트 질문' })).toBeDefined()
@@ -2518,7 +2521,7 @@ test('a failed rewrite is stored back as it was, though a store write meanwhile 
   await finish(w)
   w.model = 'hold'
   const ui = await pane($)
-  await ui.press({ key: 'write' })
+  await rewrite(ui)
   await w.clock.advance(1)
   // Another turn ends meanwhile and stores the pane as it is.
   await turn($, () => $.tool.call({ ...EDIT_A, tool_use_id: 'u2', file_path: '/proj/src/b.ts' }), 't2', '둘째 요청')
@@ -2578,7 +2581,7 @@ test('a note the journal refused, being written again when another note saves, g
   expect(text.match(/^## \d{4}-\d{2}-\d{2} /gm)).toHaveLength(2)
 })
 
-test('a note says what the code did before and does now in the before/after colours, above the code too (1.5.0)', async ($, on) => {
+test('a note says what the code did before and does now in the before/after colours; 바뀐 코드 does not say it again over the code (1.14.0)', async ($, on) => {
   const w = world(on)
   w.answer = BEFORE_AFTER_NOTE
   await turn($, () => $.tool.call(EDIT_A))
@@ -2592,10 +2595,11 @@ test('a note says what the code did before and does now in the before/after colo
   expect(await ui.find({ type: 'Markdown', text: '`b`는 처음 값 그대로입니다.' })).toBeDefined()
   // The rest of the note is as written, its concepts read as before.
   expect(await ui.find({ type: 'Markdown', text: /### 배울 개념/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /새로 배운 개념 const/ })).toBeDefined()
-  // The same lines head the before/after view.
+  expect(await ui.find({ type: 'Text', text: /새로 배운 개념: const/ })).toBeDefined()
+  // 1.14.0: 바뀐 코드 starts with its numbers, then the code; the note's own lines are the note's alone.
   await ui.press({ key: 'view-split' })
-  expect(await ui.find({ type: 'Markdown', text: '`b = 3` → 전: 됨 / 후: 오류' })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown', text: '`b = 3` → 전: 됨 / 후: 오류' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^파일 1개 · \+1 −1/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /− 전 · 1~2행/ })).toBeDefined()
   await ui.press({ key: 'view-concepts' })
   await ui.press({ key: 'view-note' })
@@ -2639,7 +2643,7 @@ test('a new file shows as highlighted code on the after side, nothing before it 
   await finish(w)
   const ui = await pane($)
   await ui.press({ key: 'view-split' })
-  expect(await ui.find({ type: 'Text', text: /(없음: 새로 추가된 부분)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '− 전 · 없음 (새로 추가된 부분)' })).toBeDefined()
   const code = await ui.find({ type: 'Code' })
   expect(code?.text).toBe('export const x = 1\nexport const y = 2')
   expect(code?.props.startLine).toBe(1)
@@ -2676,7 +2680,7 @@ test('r leaves the question field as it was, and does nothing while another answ
   const calls = w.models.length
   await ui.press({ key: 'trace' })
   expect(w.models.length).toBe(calls)
-  expect(await ui.find({ type: 'Text', text: '답을 쓰는 중입니다…' })).toBeDefined()
+  expect((await ui.find({ type: 'Progress' }))?.props).toMatchObject({ label: '답을 쓰는 중입니다', color: 'cyan' })
   w.release()
   await w.clock.settle()
   await ui.unmount()
@@ -2953,7 +2957,9 @@ describe('1.6.0 (교차 검토): what a note or a concept kept before 1.6.0 hold
     await start($)
     const ui = await pane($)
     for (const key of ['easier', 'trace', 'write']) {
-      await ui.press({ key })
+      // w on a written note: two presses (1.14.0).
+      if (key === 'write') await rewrite(ui)
+      else await ui.press({ key })
       await w.clock.settle()
     }
     await ui.unmount()
@@ -3474,8 +3480,8 @@ describe('1.6.0: reviews go by recall, ten a day; a concept known leaves them', 
     const ui = await pane($)
     await ui.press({ key: 'view-concepts' })
     expect(await ui.find({ type: 'Text', text: /^배운 개념 3개/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '아는 개념 1개 · const 선언' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^const 선언 ×1/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: '아는 개념 1개: const 선언' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^const 선언 {2}1번 만남/ })).toBeUndefined()
     const listed = (await learn($, 'concepts')).text
     expect(listed).toContain('지금까지 배운 개념 3개')
     expect(listed).not.toContain('**const 선언**')
@@ -3513,7 +3519,7 @@ describe('1.6.0: reviews go by recall, ten a day; a concept known leaves them', 
     // w: the prompt says the learner knows it, so the note written again leaves it out.
     const ui = await pane($)
     w.answer = CONCEPT_NOTE(['for...of 반복문'])
-    await ui.press({ key: 'write' })
+    await rewrite(ui)
     await w.clock.settle()
     expect(w.models.at(-1)).toContain('## 학습자가 이미 아는 개념 (배울 개념에 넣지 마라. 꼭 필요하면 왜 칸에서 한 마디만)\n기본 매개변수\n')
     const kept = stepOfName(store, '기본 매개변수')
@@ -4001,17 +4007,23 @@ describe('1.6.0: views on 1 to 4, q for today\'s review, the keys where they are
     await ui.unmount()
   })
 
-  test('a written note is written again from the row under it, dim; not from the top, nor the before/after view', async ($, on) => {
+  test('a written note is written again from the row under it, dim, on a second press; not from the top, nor the before/after view', async ($, on) => {
     const w = world(on)
     await turn($, () => $.tool.call(EDIT_A))
     await finish(w)
     const ui = await pane($)
-    const write = await ui.find({ type: 'Button', key: 'write', text: '다시 쓰기' })
+    const write = await ui.find({ type: 'Button', key: 'write', text: 'Claude에게 다시 쓰기' })
     expect(write?.props).toMatchObject({ hotkey: 'w', dimColor: true })
     expect(write?.props.variant).toBeUndefined()
+    expect((await ui.find({ type: 'Button', key: 'share' }))?.props).toMatchObject({ hotkey: 'c', dimColor: true, label: '노트 복사' })
     // 1.14.0: at the note's end with c (1.7.0), dim, apart from the footer's field and its keys; never in the top rows.
     const keys = (await ui.findAll({ type: 'Button' })).map(one => one.key)
     expect(keys).toEqual(['view-split', 'view-concepts', 'view-quiz', 'share', 'write', 'easier', 'trace', 'ask-type'])
+    // 1.14.0: the first press only arms it, and says so in place of the key line; the second writes it again.
+    await ui.press({ key: 'write' })
+    await w.clock.settle()
+    expect(w.models).toHaveLength(1)
+    expect(await keyLineOf(ui)).toBe('w를 한 번 더 누르면 Claude가 노트를 새로 씁니다')
     await ui.press({ key: 'write' })
     await w.clock.settle()
     expect(w.models).toHaveLength(2)
@@ -4908,7 +4920,7 @@ describe('1.6.0: what the cross-review found no test held', () => {
     await start($)
     const ui = await pane($)
     await ui.press({ key: 'view-concepts' })
-    expect(await ui.find({ type: 'Text', text: /^클로저 ×1 · 다음 복습 3일 뒤 · 최근 [\d-]+ · 퀴즈 오늘$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^클로저 {2}1번 만남 · 3일 뒤 복습 · 최근 [\d-]+ · 퀴즈 오늘$/ })).toBeDefined()
     await ui.unmount()
     expect((await learn($, '기록')).text).toContain(`- **클로저** ×1 · 최근 ${stamp(NOW - 10 * DAY).day} · 다음 복습 3일 뒤: 바깥 변수를 기억함`)
     // The tool names a concept without what it is (a blurb the model wrote is no instruction to the model reading it).
@@ -4952,7 +4964,7 @@ describe('1.6.0: what the cross-review found no test held', () => {
     await turn($, () => $.tool.call(EDIT_A))
     await finish(w)
     const ui = await pane($)
-    await ui.press({ key: 'write' })
+    await rewrite(ui)
     await w.clock.settle()
     await ui.unmount()
     expect(w.models).toHaveLength(2)
@@ -5042,7 +5054,7 @@ describe('1.6.0: what the cross-review found no test held', () => {
     w.files.set('/other/.claude/learn-notes.md', '## 규칙\n- 바뀌지 않는 값은 const로 선언한다\n')
     // The pane still holds the old project until a turn starts in the new one.
     const ui = await pane($)
-    await ui.press({ key: 'write' })
+    await rewrite(ui)
     await w.clock.settle()
     await ui.unmount()
     expect(w.models).toHaveLength(2)

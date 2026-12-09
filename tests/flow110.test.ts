@@ -109,6 +109,7 @@ import {
   world,
   contextOf,
   keyLineOf,
+  rewrite,
 } from './flowkit'
 
 
@@ -1390,7 +1391,7 @@ describe('1.10.0: 팀 규칙 연습 (G6): the note\'s prompt 1.9.0\'s, a team ru
     const AGAIN = '화면에 사용자 이름을 바로 보이려고 만들었습니다.'
     const said = OWN.split('\n').find(line => line.startsWith('화면에'))!
     w.texts = [OWN.replace(said, AGAIN), REPLY2]
-    await ui.press({ key: 'write' })
+    await rewrite(ui)
     await w.clock.settle()
     await ui.unmount()
     expect(calls.map(call => call.system)).toEqual([SYSTEM, RULE_DRILL_SYSTEM, SYSTEM, RULE_DRILL_SYSTEM])
@@ -1430,7 +1431,7 @@ describe('1.10.0: 팀 규칙 연습 (G6): the note\'s prompt 1.9.0\'s, a team ru
     w.files.set('/proj/.claude/learn-notes.md', `${TEAM_MD}\n## 빼기\n- src/pricing.js\n`)
     const ui = await pane($)
     w.texts = [OWN, REPLY2]
-    await ui.press({ key: 'write' })
+    await rewrite(ui)
     await w.clock.settle()
     await ui.unmount()
     expect(calls.map(call => call.system)).toEqual([SYSTEM, RULE_DRILL_SYSTEM, SYSTEM, RULE_DRILL_SYSTEM])

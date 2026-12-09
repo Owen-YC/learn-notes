@@ -1010,3 +1010,12 @@ export async function contextOf(ui: { find: (query: { key: string }) => Promise<
 export async function keyLineOf(ui: { find: (query: { key: string }) => Promise<{ text: string } | undefined> }): Promise<string | undefined> {
   return (await ui.find({ key: 'key-line' }))?.text
 }
+
+/**
+ * w on a written note (1.14.0, Claude에게 다시 쓰기): the first press only arms it, the second within six seconds writes
+ * the note again, as one press did before.
+ */
+export async function rewrite(ui: { press: (query: { key: string }) => Promise<unknown> }): Promise<void> {
+  await ui.press({ key: 'write' })
+  await ui.press({ key: 'write' })
+}

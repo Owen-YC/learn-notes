@@ -5200,6 +5200,18 @@ export function hideDrillAnswer(text: string, file?: string, how: { isRuleDrill?
 }
 
 /**
+ * A note's text as the pane shows it (hideDrillAnswer's), split right after its practice section (1.14.0), so the
+ * practice opens inside it: the text up to the section's end and the rest. Undefined with no practice section.
+ * Display only.
+ */
+export function practiceSplit(text: string): { head: string; tail: string } | undefined {
+  const lines = text.split('\n')
+  const span = drillSpan(lines)
+  if (!span) return undefined
+  return { head: lines.slice(0, span.end).join('\n').trimEnd(), tail: lines.slice(span.end).join('\n').trim() }
+}
+
+/**
  * A line of code as a practice compares it: its spaces run together, and none beside a sign (`a+b` is `a + b`); no
  * `;` at its end; a string's quotes made one kind (a template's backticks kept) unless `isQuoteFree` is false (a
  * language that reads them apart, quotesAlike), what is inside a string as written but a template's `${…}`, compared
