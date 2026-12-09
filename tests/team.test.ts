@@ -273,11 +273,11 @@ describe('1.7.0: a quiz that asks a team term (D6)', () => {
 
 describe('1.7.0: what the team terms say (D6)', () => {
   test('the pane, the concepts view, the toast, the record, the report and a grade say them in these words', () => {
-    expect(teamPracticeText(12, 12, '4에서 s')).toBe('팀 용어 12개로 연습할 수 있습니다 · 4에서 s')
-    expect(teamPracticeText(12, 7, '4에서 s')).toBe('팀 용어 12개 중 5개 만남 · 4에서 s')
-    expect(teamProgressText(12, 7, '4에서 s')).toBe('팀 용어 12개 중 5개 만남 · 4에서 s')
+    expect(teamPracticeText(12, 12, '퀴즈 탭에서 s')).toBe('팀 용어 12개로 연습할 수 있습니다 · 퀴즈 탭에서 s')
+    expect(teamPracticeText(12, 7, '퀴즈 탭에서 s')).toBe('팀 용어 12개 중 5개 만남 · 퀴즈 탭에서 s')
+    expect(teamProgressText(12, 7, '퀴즈 탭에서 s')).toBe('팀 용어 12개 중 5개 만남 · 퀴즈 탭에서 s')
     expect(teamProgressText(12, 12, '/learn 퀴즈 팀')).toBe('팀 용어 12개 중 0개 만남 · /learn 퀴즈 팀')
-    expect(teamProgressText(12, 0, '4에서 s')).toBe('팀 용어 12개를 모두 만났습니다')
+    expect(teamProgressText(12, 0, '퀴즈 탭에서 s')).toBe('팀 용어 12개를 모두 만났습니다')
     const names = ['캐시 키', '페이지네이션 커서', 'a', 'b', 'c', 'd', 'e'].map(name => ({ name }))
     expect(teamLeftText(names)).toBe('아직: 캐시 키 · 페이지네이션 커서 외 5개')
     expect(teamLeftText(names.slice(0, 2))).toBe('아직: 캐시 키 · 페이지네이션 커서')
@@ -288,8 +288,8 @@ describe('1.7.0: what the team terms say (D6)', () => {
     expect(reportTeamLine(2, ['fetcher', '캐시 `키` | 표'])).toBe('- 이 저장소 팀 용어: 2개 모두 만남 (fetcher · 캐시 키 \\| 표)')
     expect(reportTeamLine(3, [])).toBe('- 이 저장소 팀 용어: 3개 중 0개 만남 · 아직 3개 (/learn 퀴즈 팀)')
     expect(NO_TEAM_TERMS).toBe('이 저장소에는 팀 용어가 없습니다 · .claude/learn-notes.md의 ## 용어에 적습니다')
-    expect(teamAddedText(false)).toBe('팀 용어를 개념 모음에 넣었습니다')
-    expect(teamAddedText(true)).toBe('팀 용어를 개념 모음에 넣었습니다 · 다음 퀴즈 맨 앞에 나옵니다')
+    expect(teamAddedText(false)).toBe('팀 용어를 개념 탭에 넣었습니다')
+    expect(teamAddedText(true)).toBe('팀 용어를 개념 탭에 넣었습니다 · 다음 퀴즈 맨 앞에 나옵니다')
   })
 
   test('the report carries the line under the review, by the team file\'s names, and none without a team file', () => {

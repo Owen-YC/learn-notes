@@ -1075,9 +1075,9 @@ test('/learn help lists every subcommand, and an unknown one shows it', async ($
   expect(lines.filter(line => !line.startsWith('대화창에 그냥 물어봐도 됩니다'))).toHaveLength(14)
   // /learn 마지막 is /learn 공유 since 1.7.0: its old name works, unsaid.
   expect(help.text).not.toContain('/learn 마지막')
-  expect(help.text).toContain('`c` 복사')
+  expect(help.text).toContain('`c` 노트 복사')
   // The practice's example answer, after one try (1.7.0 D8), and o and x where the answer was seen first (D4).
-  expect(help.text).toContain('`t` 직접 해 보기(한 번 고친 뒤 `a` 예시 답)')
+  expect(help.text).toContain('`t` 직접 해 보기(막히면 `h` 힌트 · 한 번 고친 뒤 `a` 예시 답)')
   expect(help.text).toContain("(모르면 `모르겠어요`)")
   // The quiz's a as the pane has it since 1.7.0 (D4): no answer before one try where a field is drawn, and a then grades
   // the try as first judged; o and x only for an answer seen before any grade, never a seen first and graded by hand.
@@ -1105,8 +1105,11 @@ test('/learn help lists every subcommand, and an unknown one shows it', async ($
   expect(help.text).toContain('`n` 틀린 개념을 배운 노트')
   // The views on their numbers (1.6.0): v is gone, q starts today's review; named as the pane's tabs are (1.14.0).
   expect(help.text).toContain('`1` 노트 · `2` 바뀐 코드 · `3` 개념 · `4` 퀴즈 · `q` 오늘 복습 바로 시작')
-  expect(help.text).toContain('· `i` 질문 칸으로 · `c` 복사')
-  expect(help.text).not.toMatch(/전\/후|개념 모음|질문하기|채점 바꾸기|답 적기/)
+  expect(help.text).toContain('· `i` 질문 칸으로 · `c` 노트 복사')
+  expect(help.text).not.toMatch(/전\/후|개념 모음|질문하기|채점 바꾸기|답 적기|되묻기/)
+  // 1.14.0: the pane's labels — c copies the note, w on a finished note takes two presses, the practice's h hint.
+  expect(help.text).toContain('`w` 노트 쓰기 · Claude에게 다시 쓰기(다 쓴 노트는 두 번)')
+  expect(help.text).toContain('틀리면 Claude의 질문을 보고 한 번 더')
   expect(help.text).not.toContain('`v`')
   expect(help.text).not.toContain('diff')
   expect((await learn($, 'what')).text).toContain('모르는 하위 명령입니다')
@@ -1687,7 +1690,7 @@ test('a quiz from /learn quiz is in the pane: 맞음 grades the rest, 틀림 tur
   const w = world(on, 'ok', null, true, store)
   await start($)
   w.answer = THREE_QUESTIONS
-  expect((await learn($, 'quiz')).text).toContain('퀴즈 보기(4)')
+  expect((await learn($, 'quiz')).text).toContain('퀴즈 탭(4)')
   const ui = await pane($)
   await ui.press({ key: 'view-quiz' })
   // One graded in the pane first: 정답 leaves it as it is.
@@ -3360,7 +3363,7 @@ describe('1.6.0: the team file', () => {
     w.files.set(TEAM_PATH, TEAM)
     await start($)
     const ui = await pane($)
-    // 1.14.0: the place said first, as the pane names it (TeamWay's '4에서 s' kept for what else reads it).
+    // 1.14.0: the place said first, as the pane names it (TeamWay itself, it was '4에서 s').
     expect(await ui.find({ type: 'Text', text: '팀 용어 1개로 연습할 수 있습니다 · 퀴즈 탭에서 s' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '팀 용어 1개' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /팀 규칙 파일을 읽었습니다/ })).toBeUndefined()

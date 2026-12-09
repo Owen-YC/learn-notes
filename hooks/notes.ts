@@ -6225,8 +6225,11 @@ export function termBlurb(blurb: string, max: number): string {
   return closeTicks(cut(redactText(plain).text, max))
 }
 
-/** What a term the pane offers to practise is said with: where its quiz is (`4에서 s`, or `/learn 퀴즈 팀` while the review fills a quiz). */
-export type TeamWay = '4에서 s' | '/learn 퀴즈 팀'
+/**
+ * What a term the pane offers to practise is said with: where its quiz is (`퀴즈 탭에서 s`, or `/learn 퀴즈 팀` while the
+ * review fills a quiz). 1.14.0: the place first, then the key (it was `4에서 s`); the pane alone shows it.
+ */
+export type TeamWay = '퀴즈 탭에서 s' | '/learn 퀴즈 팀'
 
 /** How many of this repository's team terms the learner has met: `팀 용어 12개 중 5개 만남`, or that every one is. */
 export function teamMetText(total: number, unmet: number): string {
@@ -6283,9 +6286,12 @@ export function teamNudgeText(unmet: number, way: '/learn 퀴즈' | '/learn 퀴�
 /** What /learn 퀴즈 팀 answers in a repository whose team file has no terms (or that has none). */
 export const NO_TEAM_TERMS = `이 저장소에는 팀 용어가 없습니다 · ${TEAM_FILE}의 ## 용어에 적습니다`
 
-/** What a grade that put a team term in the concept index says under it; a miss comes first in the next quiz, unless a line above says so already. */
+/**
+ * What a grade that put a team term in the concept index says under it, in the pane and the conversation alike (1.14.0:
+ * the 개념 tab by its name, it was 개념 모음); a miss comes first in the next quiz, unless a line above says so already.
+ */
 export function teamAddedText(isMiss: boolean): string {
-  return `팀 용어를 개념 모음에 넣었습니다${isMiss ? ' · 다음 퀴즈 맨 앞에 나옵니다' : ''}`
+  return `팀 용어를 개념 탭에 넣었습니다${isMiss ? ' · 다음 퀴즈 맨 앞에 나옵니다' : ''}`
 }
 
 /**

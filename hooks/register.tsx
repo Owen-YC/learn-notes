@@ -552,7 +552,6 @@ type History = Record<string, HistoryEntry>
 
 // The note first, then its code before and after, then every concept so far, then a quiz on them: keys 1 to 4.
 const VIEWS: readonly LearnView[] = ['note', 'split', 'concepts', 'quiz']
-const VIEW_LABEL: Record<LearnView, string> = { note: '노트', split: '전/후', concepts: '개념 모음', quiz: '퀴즈' }
 /** The view held in state as one of today's: 1.4.0's diff view is the before/after view now. */
 const viewOf = (raw: string): LearnView => ((VIEWS as readonly string[]).includes(raw) ? (raw as LearnView) : raw === 'diff' ? 'split' : 'note')
 /** Views about every note at once, not the selected one. */
@@ -4865,7 +4864,7 @@ function reviewFilled(index: Readonly<Record<string, LearnConcept>>, open: Reado
  * alone fills a quiz (`filled`, reviewFilled).
  */
 function teamWay(filled: number): TeamWay {
-  return filled >= 3 ? '/learn 퀴즈 팀' : '4에서 s'
+  return filled >= 3 ? '/learn 퀴즈 팀' : '퀴즈 탭에서 s'
 }
 
 /**
@@ -4892,7 +4891,7 @@ async function nudgeTeam($: EngineInterface): Promise<void> {
     const now = await $.clock.now()
     const last = await lastQuiz($)
     const isOpenQuiz = last !== null && last.items.some(item => isOpen(last, item))
-    const room = teamWay(reviewFilled(index, await storedSlips($, await read($, aliases), now), now)) === '4에서 s'
+    const room = teamWay(reviewFilled(index, await storedSlips($, await read($, aliases), now), now)) === '퀴즈 탭에서 s'
     const way = room && !isOpenQuiz ? '/learn 퀴즈' : '/learn 퀴즈 팀'
     $.ui.toast(teamNudgeText(unmet, way), { timeoutMs: 8000 })
   } catch (error) {
@@ -5439,7 +5438,7 @@ async function freshQuiz($: EngineInterface, cfg: Config, now: number, mode: 're
     ...(made.items.some(item => item.hint !== undefined) ? ['- 막히면 힌트: /learn 퀴즈 힌트'] : []),
     '- 정답 보기: /learn 퀴즈 정답 (지금 문제 하나 · 그 뒤 맞음·틀림을 번호로 알려 주세요)',
     '',
-    '패널(/learn)의 퀴즈 보기(4)에서도 같은 문제를 이어서 풉니다.',
+    '패널(/learn)의 퀴즈 탭(4)에서도 같은 문제를 이어서 풉니다.',
   ].join('\n')
 }
 
@@ -6203,7 +6202,7 @@ export const register: Register = (on, options) => {
           // of it, and last, dim, c and w.
           body = (
             <Box flexDirection="column">
-              {noteBody(note, isBusy, offText(note, cfg, now, false), el, drill, tools.practice)}
+              {noteBody(note, isBusy, offText(note, cfg, now), el, drill, tools.practice)}
               {note.concepts.length > 0 && conceptLine(note, index, map, el, slipsNow)}
               {withheldLine(note, el)}
               {tools.qa}
@@ -6214,7 +6213,7 @@ export const register: Register = (on, options) => {
           isArmed = tools.isArmed
           if (tools.field) field = { key: tools.field, button: 'ask-type', label: tools.isThink ? '답 칸으로' : '질문 칸으로' }
         } else if (shown === 'note') {
-          body = noteBody(note, isBusy, offText(note, cfg, now, false), el, drill)
+          body = noteBody(note, isBusy, offText(note, cfg, now), el, drill)
           footer = writeRow
         } else {
           body = splitBody(note, el, columns)
@@ -6330,10 +6329,8 @@ export const register: Register = (on, options) => {
   })
 }
 
-/** The tabs' names in the pane (1.14.0): VIEW_LABEL keeps the old ones for /learn's replies. */
+/** The tabs' names (1.14.0: 바뀐 코드 was 전/후, 개념 was 개념 모음), as /learn 도움말 names them too. */
 const PANE_TAB_LABEL: Record<LearnView, string> = { note: '노트', split: '바뀐 코드', concepts: '개념', quiz: '퀴즈' }
-/** Where the pane says the team terms are practised (TeamWay, kept as it is for what else reads it). */
-const PANE_WAY: Record<TeamWay, string> = { '4에서 s': '퀴즈 탭에서 s', '/learn 퀴즈 팀': '/learn 퀴즈 팀' }
 /** A one-line row's cut on a phone too, where the engine takes `maxLines` (paneCapsOf). */
 const oneLine = (caps: PaneCaps): { maxLines?: number } => (caps.maxLines ? { maxLines: 1 } : {})
 
@@ -6566,7 +6563,7 @@ function welcomeView(canQuiz: boolean, conceptCount: number, rules: TeamFile | u
           {canQuiz && have.length > 0 && <Text dimColor>{have.join(' · ')}</Text>}
           {rules && (
             <Text dimColor wrap="wrap">
-              {team ? teamPracticeText(team.total, team.unmet.length, team.way).replace(team.way, PANE_WAY[team.way]) : teamText(rules)}
+              {team ? teamPracticeText(team.total, team.unmet.length, team.way) : teamText(rules)}
             </Text>
           )}
           {left === 0 && conceptCount > 0 && <Text dimColor>퀴즈 탭에서 배운 개념으로 연습할 수 있습니다</Text>}
@@ -7308,16 +7305,16 @@ function isRetryArmed(note: LearnNote): boolean {
  * Why a note was not written by itself, as the pane says it: only spaces and
  * line breaks changed, the day's limit was reached (today's limit named), the
  * account's window was nearly used up (which), or automatic notes are off.
- * `withKey` false: the pane's line (1.14.0), w left to the footer's button.
+ * No key in it (1.14.0): w is the footer's button under it.
  */
-function offText(note: LearnNote, cfg: Config, now: number, withKey = true): string {
-  if (note.skip === 'format') return withKey ? '띄어쓰기·줄바꿈만 바뀌어 노트를 쓰지 않았습니다 · w로 쓰기' : '띄어쓰기·줄바꿈만 바뀌었습니다'
-  if (note.skip === 'quota') return withKey ? `${quotaWhy(note.quota)} · w를 누르면 씁니다` : quotaWhy(note.quota)
+function offText(note: LearnNote, cfg: Config, now: number): string {
+  if (note.skip === 'format') return '띄어쓰기·줄바꿈만 바뀌었습니다'
+  if (note.skip === 'quota') return quotaWhy(note.quota)
   if (note.skip === 'limit') {
-    if (stamp(note.at).day !== stamp(now).day) return withKey ? '그날 자동 노트 한도에 닿아 노트를 쓰지 않았습니다 · w를 누르면 씁니다' : '그날 자동 노트 한도에 닿았습니다'
-    return `오늘 자동 노트 한도${cfg.dailyAutoNotes > 0 ? `(${cfg.dailyAutoNotes}개)` : ''}에 닿았습니다${withKey ? ' · w를 누르면 씁니다' : ''}`
+    if (stamp(note.at).day !== stamp(now).day) return '그날 자동 노트 한도에 닿았습니다'
+    return `오늘 자동 노트 한도${cfg.dailyAutoNotes > 0 ? `(${cfg.dailyAutoNotes}개)` : ''}에 닿았습니다`
   }
-  return withKey ? '자동 노트가 꺼져 있습니다. w로 노트를 쓰거나 2로 전/후 코드를 보세요.' : '자동 노트가 꺼져 있습니다'
+  return '자동 노트가 꺼져 있습니다'
 }
 
 const ITEM_MARK: Record<ChangeItem['kind'], { mark: string; color?: string }> = {
@@ -8170,7 +8167,7 @@ function conceptsView(
     <Box flexDirection="column">
       <Text wrap="truncate-end" dimColor={team.unmet.length === 0}>
         {paneTeamMet(team.total, team.unmet.length)}
-        {team.unmet.length > 0 && <Text dimColor> · {PANE_WAY[team.way]}</Text>}
+        {team.unmet.length > 0 && <Text dimColor> · {team.way}</Text>}
       </Text>
       {team.unmet.length > 0 && (
         <Text dimColor wrap="truncate-end">
@@ -8625,7 +8622,7 @@ function quizView(
     const { after, baseAfter } = afterOf(i)
     const notice = slipNotice(item, record, isHelpedGrade(item), after, build.isBaseAsked, baseAfter)
     // A team term this grade put in the concept index (1.7.0 D6); a miss's place in the next quiz unless the notice says it.
-    const added = isAdded(item) ? teamAddedText(isFullMiss(item) && !notice).replace('개념 모음', '개념 탭') : undefined
+    const added = isAdded(item) ? teamAddedText(isFullMiss(item) && !notice) : undefined
     return (
       <Box key={`quiz-${i}`} flexDirection="column">
         {row(item, i, true)}
@@ -8802,10 +8799,10 @@ function helpLines(isThinkAsked: boolean): string {
     '',
     '- `/learn`: 패널 열기 · 패널의 키를 쓰려면 터미널은 `ctrl+x tab`(또는 패널 클릭), 데스크톱 앱은 패널 클릭, Esc로 대화로 돌아갑니다 (숫자 키는 한/영 상관없이, 글자 키는 영문 상태에서. 한글 상태면 `q`가 `ㅂ`으로 들어갑니다)',
     '- `/learn 복습`: 오늘 복습을 패널 퀴즈로 바로 시작 · 답 칸에 바로 적고 Enter (패널이 없는 화면에서는 대화창에 문제를 냅니다)',
-    '- 패널: `1` 노트 · `2` 바뀐 코드 · `3` 개념 · `4` 퀴즈 · `q` 오늘 복습 바로 시작 · `p`·`n` 이전·다음 노트 · `w` 노트 쓰기, 다시 쓰기',
+    '- 패널: `1` 노트 · `2` 바뀐 코드 · `3` 개념 · `4` 퀴즈 · `q` 오늘 복습 바로 시작 · `p`·`n` 이전·다음 노트 · `w` 노트 쓰기 · Claude에게 다시 쓰기(다 쓴 노트는 두 번)',
     // r's 생각해 보기 named only while r asks for it (isThinkAsked: IS_THINK_ASKED, or a harness's): 1.7.0's line otherwise.
-    `- 노트 아래: \`t\` 직접 해 보기(한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isThinkAsked ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문 칸으로 · \`c\` 복사`,
-    '- 퀴즈(`4`): 답을 적고 Enter로 채점 · 틀리면 되묻기를 보고 한 번 더 (모르면 `모르겠어요`) · Tab으로 버튼에 가서 `h` 힌트 · `i` 답 칸으로 · `a` 정답(한 번 적은 뒤 · 첫 판정대로 매김) · `f` 맞음/틀림으로 바꾸기 · `s` 새 문제(남은 문제가 있으면 두 번) · `n` 틀린 개념을 배운 노트 · 정답을 채점 전에 봤으면(입력칸이 없는 화면 · 채점 실패 · `/learn 퀴즈 정답`) `o`·`x`로 채점',
+    `- 노트 아래: \`t\` 직접 해 보기(막히면 \`h\` 힌트 · 한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isThinkAsked ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문 칸으로 · \`c\` 노트 복사`,
+    '- 퀴즈(`4`): 답을 적고 Enter로 채점 · 틀리면 Claude의 질문을 보고 한 번 더 (모르면 `모르겠어요`) · Tab으로 버튼에 가서 `h` 힌트 · `i` 답 칸으로 · `a` 정답(한 번 적은 뒤 · 첫 판정대로 매김) · `f` 맞음/틀림으로 바꾸기 · `s` 새 문제(남은 문제가 있으면 두 번) · `n` 틀린 개념을 배운 노트 · 정답을 채점 전에 봤으면(입력칸이 없는 화면 · 채점 실패 · `/learn 퀴즈 정답`) `o`·`x`로 채점',
     '- `/learn 퀴즈`: 대화창에서 풀기 · 풀던 퀴즈, 없으면 복습할 개념으로 새 퀴즈 · `/learn 퀴즈 내 답`: Claude에게 채점받기 · `새로` · `힌트`(`힌트 2`) · `정답`',
     '- `/learn 정리`: 오늘 배운 것 정리 (`어제` · `이번주` · `최근 7일` · `2026-10-03`도 됩니다)',
     '- `/learn 질문 …`: 패널에서 고른 노트(없으면 마지막 노트)에 대해 묻기',

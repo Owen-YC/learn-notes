@@ -4753,7 +4753,7 @@ describe('1.9.0: 생각해 보기 behind its switch: a guess checked by a call o
     for (const isOn of [true, false]) {
       w.harness = { isThinkAsked: isOn }
       await start($)
-      expect(await helpOf()).toBe(`- 노트 아래: \`t\` 직접 해 보기(한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isOn ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문 칸으로 · \`c\` 복사`)
+      expect(await helpOf()).toBe(`- 노트 아래: \`t\` 직접 해 보기(막히면 \`h\` 힌트 · 한 번 고친 뒤 \`a\` 예시 답) · \`e\` 더 쉽게 · \`r\` 예시로 따라가기${isOn ? '(생각해 보기가 붙으면 `i`로 답하기)' : ''} · \`i\` 질문 칸으로 · \`c\` 노트 복사`)
       const version = ((await learn($, '진단')).text ?? '').split('\n').find(line => line.startsWith('- 버전: '))!
       if (isOn === IS_THINK_ASKED) expect(version).not.toContain('생각해 보기')
       else expect(version).toContain(`시험 스위치: 생각해 보기 ${isOn ? '켬' : '끔'}`)

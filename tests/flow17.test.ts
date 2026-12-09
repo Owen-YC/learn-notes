@@ -3574,17 +3574,17 @@ describe('1.7.0: team-term practice from the team file\'s ## 용어 (D6)', () =>
     expect(made).toContain('2. (팀 용어) 문제 둘')
     w.answer = WRONG
     const graded = (await learn($, 'quiz 1 fetch를 감싼 함수')).text
-    expect(graded).toContain('1번 ✗ 틀림 · 아쉽지만 틀렸습니다. 아직 아닙니다.\n팀 용어를 개념 모음에 넣었습니다 · 다음 퀴즈 맨 앞에 나옵니다\n')
+    expect(graded).toContain('1번 ✗ 틀림 · 아쉽지만 틀렸습니다. 아직 아닙니다.\n팀 용어를 개념 탭에 넣었습니다 · 다음 퀴즈 맨 앞에 나옵니다\n')
     expect(conceptsOf(store)['c:fetcher']).toMatchObject({ count: 1, missedAt: NOW })
     // Turned right, as any grade: its miss is gone, the term stays in the concepts.
     const turned = (await learn($, 'quiz 맞음 1')).text
     expect(turned).toContain('맞힌 것으로 적었습니다: 1. fetcher.')
-    expect(turned).toContain('\n팀 용어를 개념 모음에 넣었습니다')
+    expect(turned).toContain('\n팀 용어를 개념 탭에 넣었습니다')
     expect(conceptsOf(store)['c:fetcher']!.missedAt).toBeUndefined()
     expect(conceptsOf(store)['c:fetcher']!.count).toBe(1)
     // Seen and graded by the learner, a team term goes in the same way.
     await learn($, 'quiz 정답 2')
-    expect((await learn($, 'quiz 맞음 2')).text).toContain('\n팀 용어를 개념 모음에 넣었습니다')
+    expect((await learn($, 'quiz 맞음 2')).text).toContain('\n팀 용어를 개념 탭에 넣었습니다')
     expect(conceptsOf(store)[conceptKey('캐시 키')]).toMatchObject({ count: 1, reviewedAt: NOW })
   })
 
@@ -3806,7 +3806,7 @@ describe('1.7.0: team-term practice from the team file\'s ## 용어 (D6)', () =>
     await learn($, 'quiz 정답 1')
     const graded = (await learn($, 'quiz 맞음 1')).text
     expect(graded).toContain('맞힌 것으로 적었습니다: 1. 캐시 키.')
-    expect(graded).not.toContain('팀 용어를 개념 모음에 넣었습니다')
+    expect(graded).not.toContain('팀 용어를 개념 탭에 넣었습니다')
     // The one met is graded too, and marked a team term nowhere.
     await learn($, 'quiz 정답 3')
     expect((await learn($, 'quiz 맞음 3')).text).toContain('맞힌 것으로 적었습니다: 3. fetcher.')
@@ -4936,14 +4936,15 @@ describe('1.7.0: 직접 해 보기, a note\'s practice on t (D8)', () => {
       prev: [PANEL, '`p`·`n` 이전·다음 노트'],
       next: [PANEL, '`p`·`n` 이전·다음 노트'],
       review: [PANEL, '`q` 오늘 복습 바로 시작'],
-      write: [PANEL, '`w` 노트 쓰기, 다시 쓰기'],
+      write: [PANEL, '`w` 노트 쓰기 · Claude에게 다시 쓰기(다 쓴 노트는 두 번)'],
       'note-drill': [NOTE, '`t` 직접 해 보기'],
+      'note-drill-hint': [NOTE, '`h` 힌트'],
       'note-drill-answer': [NOTE, '`a` 예시 답'],
       easier: [NOTE, '`e` 더 쉽게'],
       // r's 생각해 보기 named only while r asks for it (IS_THINK_ASKED, set by 1.9.0 F6's samples): 1.7.0's words otherwise.
       trace: [NOTE, IS_THINK_ASKED ? '`r` 예시로 따라가기(끝의 생각해 보기는 `i`로 답하기) · ' : '`r` 예시로 따라가기 · '],
       'ask-type': [NOTE, '`i` 질문 칸으로'],
-      share: [NOTE, '`c` 복사'],
+      share: [NOTE, '`c` 노트 복사'],
       'quiz-new': [QUIZ, '`s` 새 문제'],
       'quiz-hint': [QUIZ, '`h` 힌트'],
       'quiz-type': [QUIZ, '`i` 답 칸으로'],
@@ -4964,8 +4965,11 @@ describe('1.7.0: 직접 해 보기, a note\'s practice on t (D8)', () => {
     }
     // The note: its views, its steps, and the row under it (t, e, r, i, c, w).
     await collect()
-    // Its practice tried once: a for the example answer.
+    // Its practice opened, before a try: h for the hint (1.14.0).
     await ui.press({ key: 'note-drill' })
+    expect(await ui.find({ type: 'Button', key: 'note-drill-hint' })).toBeDefined()
+    await collect()
+    // Its practice tried once: a for the example answer.
     w.answer = WRONG
     await ui.input({ key: `drill-${id}`, text: 'return `안녕하세요, ${name}님!!`' })
     await w.clock.settle()
