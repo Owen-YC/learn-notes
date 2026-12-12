@@ -20,3 +20,4 @@ e8f0f9f6b69fa5cdc3746ab39cd0af0645e5f1d0f272db0cb2c7b4b847df7967  docs114-drafts
 0e92d56aca97de1c272d2ac8358eb705657d8feefa0aa42ddb769acdaae18100  docs114-drafts.tar.part-02
 8bf2052ba05cd376d35bb926999c155ad05b799d980cd6c4ced2c646d144b006  docs114-drafts.tar.part-03
 30e3a9ee29151a93089bbf71fb256e424ff49187598e5a3daed6de0d395e998d  docs114-drafts.tar (= cat docs114-drafts.tar.part-0* 순서대로)
+9891143be9b3769cdcc0de86ec344d4da1e5ddcded13a3c0610d24b53d731148  docs114-chipfix.tar (docs114-drafts.tar 위에 풀기)
