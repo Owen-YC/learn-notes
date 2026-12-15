@@ -330,11 +330,11 @@ test('the done screen: the score first, one sentence, the last card full even in
   await ui.unmount()
 })
 
-test('the mobile app: how to be graded by Claude with a real example, the answer to grade by hand named so; the try again in the conversation', async ($, on) => {
+test('the mobile app: how to be graded by Claude with the placeholder example, the answer to grade by hand named so; the try again in the conversation', async ($, on) => {
   const { w, store, ui: terminal } = await quizUp($, on)
   await terminal.unmount()
   const ui = await $.ui.mount({ plugin: 'learn-notes', surface: 'mobile', component: 'Pane', requestId: 'learn-notes', props: PANE_PROPS })
-  for (const line of ['먼저 머릿속으로 답해 보세요.', 'Claude에게 채점받으려면 대화창에 번호와 답을 적습니다', '예: /learn 퀴즈 1 안녕, 민수']) {
+  for (const line of ['먼저 머릿속으로 답해 보세요.', 'Claude에게 채점받으려면 대화창에 번호와 답을 적습니다', '예: /learn 퀴즈 1 내 답']) {
     const one = (await ui.find({ type: 'Text', text: line }))!
     expect(cells(one.text)).toBeLessThanOrEqual(56)
   }

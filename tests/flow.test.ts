@@ -1615,10 +1615,10 @@ test('the pane quiz: q opens it, s asks, a shows one answer, o and x grade it, a
   expect(await ui.find({ type: 'Markdown', text: '문제 하나' })).toBeDefined()
   expect(await ui.find({ type: 'Markdown', text: '답 하나' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'quiz-right' })).toBeUndefined()
-  // 1.14.0: how to be graded by Claude from the phone, with a real example.
+  // 1.14.0: how to be graded by Claude from the phone; its example is the placeholder 내 답 (주인 결정, 교차 검토 물음 3).
   expect(await ui.find({ type: 'Text', text: '먼저 머릿속으로 답해 보세요.' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Claude에게 채점받으려면 대화창에 번호와 답을 적습니다' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '예: /learn 퀴즈 1 안녕, 민수' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '예: /learn 퀴즈 1 내 답' })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'quiz-answer' }))?.props.label).toBe('정답 보고 스스로 채점')
 
   await ui.press({ key: 'quiz-answer' })

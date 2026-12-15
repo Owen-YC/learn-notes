@@ -5448,7 +5448,7 @@ describe('1.7.1: a pane the desktop app seats a moment late, and where a pane ca
     await finish(w)
     const shown = (await learn($, '')).text ?? ''
     expect(shown).toContain(
-      '이 화면에는 패널을 띄울 수 없어 마지막 노트를 여기에 적습니다. 이 세션은 클라우드 컴퓨터에서 돌아 지금 보는 화면에는 패널이 없습니다 · 여기서는 /learn 복습 · /learn 퀴즈 1 안녕, 민수 · /learn 질문으로 대화창에서 배웁니다.',
+      '이 화면에는 패널을 띄울 수 없어 마지막 노트를 여기에 적습니다. 이 세션은 클라우드 컴퓨터에서 돌아 지금 보는 화면에는 패널이 없습니다 · 여기서는 /learn 복습 · /learn 퀴즈 1 내 답 · /learn 질문으로 대화창에서 배웁니다.',
     )
     expect(shown).not.toContain('내 컴퓨터')
     expect(shown).not.toContain('/tui')

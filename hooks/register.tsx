@@ -1314,7 +1314,7 @@ async function openPane($: EngineInterface, focus: boolean): Promise<boolean> {
 function noPaneText(surfaces: readonly RenderSurface[], isCloud: boolean): string {
   if (surfaces.includes('desktop')) return DESKTOP_WAIT_TEXT
   if (isCloud) {
-    return `${NO_PANE_TEXT} 이 세션은 클라우드 컴퓨터에서 돌아 지금 보는 화면에는 패널이 없습니다 · 여기서는 /learn 복습 · /learn 퀴즈 1 안녕, 민수 · /learn 질문으로 대화창에서 배웁니다.`
+    return `${NO_PANE_TEXT} 이 세션은 클라우드 컴퓨터에서 돌아 지금 보는 화면에는 패널이 없습니다 · 여기서는 /learn 복습 · /learn 퀴즈 1 내 답 · /learn 질문으로 대화창에서 배웁니다.`
   }
   if (surfaces.length === 0) return NO_SURFACE_TEXT
   return NO_PANE_TEXT
@@ -8546,7 +8546,7 @@ function quizView(
       } else {
         footer.push(mobileLine('quiz-think', '먼저 머릿속으로 답해 보세요.'))
         footer.push(mobileLine('quiz-elsewhere', 'Claude에게 채점받으려면 대화창에 번호와 답을 적습니다'))
-        footer.push(mobileLine('quiz-example', `예: /learn 퀴즈 ${i + 1} 안녕, 민수`))
+        footer.push(mobileLine('quiz-example', `예: /learn 퀴즈 ${i + 1} 내 답`))
       }
       const isHint = asked.hint !== undefined && asked.isHinted !== true
       // Before one try the answer is only for grading by hand: where no field is drawn, or a grade did not come back.
