@@ -3611,7 +3611,7 @@ async function tryGoneText($: EngineInterface, current: Quiz, i: number): Promis
 /**
  * Enter in the quiz's answer field: Claude grades the learner's own answer, the
  * pane saying so meanwhile; graded, the keys move on to the next question's
- * field, or after the last to the button for a new quiz.
+ * field, and after the last the ring stays put (focusNextQuestion).
  */
 async function checkAnswer($: EngineInterface, cfg: Config, i: number, text: string): Promise<void> {
   const mine = text.trim()
@@ -3804,8 +3804,8 @@ function revealInPane($: EngineInterface, key: string, block: 'start' | 'nearest
 }
 
 /**
- * Moves the pane's focus ring onto an element it is about to draw: the next
- * answer field, or the button for a new quiz. Only while the pane holds the
+ * Moves the pane's focus ring onto an element it is about to draw: a quiz's
+ * answer field, or the practice's field or button. Only while the pane holds the
  * keys: otherwise the engine says no, kept as a fault of the pane's focus once
  * every try was refused. Not awaited: the engine waits for the element's drawing, bounded.
  */
