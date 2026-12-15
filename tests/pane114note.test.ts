@@ -5,7 +5,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { EDIT_A, NOW, PANE_PROPS, ROUTE_EXAMPLE, ROUTE_HELLO, ROUTE_NOTE, cells, expectBusy, finish, keyLineOf, pane, rewrite, scrollsOf, start, turn, world } from './flowkit'
+import { EDIT_A, NOW, PANE_PROPS, ROUTE_EXAMPLE, ROUTE_HELLO, ROUTE_NOTE, busyMark, cells, expectBusy, finish, keyLineOf, pane, rewrite, scrollsOf, start, turn, world } from './flowkit'
 
 const DAY = 86_400_000
 const WRITE_HELLO = { tool: 'Write', tool_use_id: 'h1', file_path: '/proj/src/hello.js', content: ROUTE_HELLO } as const
@@ -348,3 +348,27 @@ test('a narrow, short dock keeps its frame as the ring goes between the question
     await ui.unmount()
   }
 })
+
+// 1.14.0 cross-review 1: off the terminal of 2.1.337 on, the engine draws a Progress as `<label> Running…` with no
+// colour; there the answer's moving mark is the pane's own cyan `<label>…`, as 1.13.0 drew it.
+for (const [surface, engine, drawn] of [
+  ['desktop', NEW, 'Text'],
+  ['terminal', '2.1.330', 'Text'],
+  ['terminal', NEW, 'Progress'],
+] as const) {
+  test(`while an answer is written on ${surface} ${engine}: the moving mark is the ${drawn === 'Text' ? "pane's own cyan Text" : "engine's Progress"}`, async ($, on) => {
+    const w = world(on)
+    w.engine = engine
+    await turn($, () => $.tool.call(EDIT_A))
+    await finish(w)
+    w.model = 'hold'
+    const ui = await pane($, surface)
+    await ui.press({ key: 'easier' })
+    await w.clock.settle()
+    expect(await busyMark(ui, '답을 쓰는 중입니다')).toMatchObject({ drawn, color: 'cyan' })
+    expect(await ui.find({ type: 'Text', text: /Running…/ })).toBeUndefined()
+    w.release()
+    await w.clock.settle()
+    await ui.unmount()
+  })
+}

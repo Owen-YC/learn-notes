@@ -833,10 +833,11 @@ let lastDraw: { placement: 'dock' | 'inline'; columns: number } | undefined
  * refuses the whole tree, and the engine then draws its own in the pane's place. `scroll` (Box overflowY) came in
  * 2.1.337, `maxLines` (Text) in 2.1.326, a Button's own child beside its label in 2.1.295 (each checked with
  * `claude plugin test` on the builds around it). Without them the pane draws as before 1.14.0: the whole tree scrolls.
+ * `progress`: the terminal keeps a Progress as one from 2.1.337 (busyOf).
  */
-type PaneCaps = { scroll: boolean; maxLines: boolean; glyph: boolean }
-const PANE_CAPS_ALL: PaneCaps = { scroll: true, maxLines: true, glyph: true }
-const PANE_CAPS_NONE: PaneCaps = { scroll: false, maxLines: false, glyph: false }
+type PaneCaps = { scroll: boolean; maxLines: boolean; glyph: boolean; progress: boolean }
+const PANE_CAPS_ALL: PaneCaps = { scroll: true, maxLines: true, glyph: true, progress: true }
+const PANE_CAPS_NONE: PaneCaps = { scroll: false, maxLines: false, glyph: false, progress: false }
 /** The engine's version read once per load (paneCapsOf). */
 let paneCaps: Promise<PaneCaps> | undefined
 /**
@@ -847,7 +848,15 @@ function capsOf(version: string | undefined): PaneCaps {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')
   if (!m) return PANE_CAPS_ALL
   const n = Number(m[1]) * 1_000_000 + Number(m[2]) * 1_000 + Number(m[3])
-  return { scroll: n >= 2_001_337, maxLines: n >= 2_001_326, glyph: n >= 2_001_295 }
+  return { scroll: n >= 2_001_337, maxLines: n >= 2_001_326, glyph: n >= 2_001_295, progress: n >= 2_001_337 }
+}
+/**
+ * The engine's Progress for a busy line where it is drawn as one: the terminal of 2.1.337 on. Every other surface and
+ * an older terminal get it as `<label> Running…`, English and with no colour (1.14.0 cross-review 1); there the pane
+ * draws its own cyan `<label>…`, as 1.13.0 did.
+ */
+function busyOf(el: ElementTable, surface: RenderSurface, caps: PaneCaps): ElementConstructor<ProgressProps> | undefined {
+  return surface === 'terminal' && caps.progress ? (el.Progress as ElementConstructor<ProgressProps> | undefined) : undefined
 }
 /** Whether `$.settings.read` takes `{ key }` (Claude Code 2.1.304 and later; an unreadable version counts as yes). */
 async function takesSettingsKey($: EngineInterface): Promise<boolean> {
@@ -6216,7 +6225,7 @@ export const register: Register = (on, options) => {
           // of it, and last, dim, c and w.
           body = (
             <Box flexDirection="column">
-              {noteBody(note, isBusy, offText(note, cfg, now), el, drill, tools.practice)}
+              {noteBody(note, isBusy, offText(note, cfg, now), el, { surface: e.surface, caps }, drill, tools.practice)}
               {note.concepts.length > 0 && conceptLine(note, index, map, el, slipsNow)}
               {withheldLine(note, el)}
               {tools.qa}
@@ -6228,7 +6237,7 @@ export const register: Register = (on, options) => {
           canArm = true
           if (tools.field) field = { key: tools.field, button: 'ask-type', label: tools.isThink ? '답 칸으로' : '질문 칸으로' }
         } else if (shown === 'note') {
-          body = noteBody(note, isBusy, offText(note, cfg, now), el, drill)
+          body = noteBody(note, isBusy, offText(note, cfg, now), el, { surface: e.surface, caps }, drill)
           footer = writeRow
         } else {
           body = splitBody(note, el, columns)
@@ -6935,7 +6944,7 @@ function noteTools(
   look: { caps: PaneCaps; columns: number; isTerminal: boolean },
 ): { practice: JSX.Element | null; qa: JSX.Element | null; minor: JSX.Element; footer: FooterPart[]; field: string | undefined; isThink: boolean; isArmed: boolean } {
   const { Box, Text, Button, Markdown } = el
-  const Progress = el.Progress as ElementConstructor<ProgressProps> | undefined
+  const Progress = busyOf(el, surface, look.caps)
   // The mobile app draws no text field yet: there a question goes through /learn ask.
   const Input = fieldOf(el, surface)
   const fieldKey = `ask-${note.id}`
@@ -6946,7 +6955,7 @@ function noteTools(
   const isArmed = isWriteArmed(note.id)
   const practiceNode =
     drill === undefined ? null : isPractice || !Input ? (
-      drillView($, cfg, note, drill, practice, el, surface)
+      drillView($, cfg, note, drill, practice, el, surface, look.caps)
     ) : (
       <Box key={`practice-here-${note.id}`} marginLeft={2}>
         <Text dimColor wrap="wrap">
@@ -7110,9 +7119,9 @@ function paneDrillVerdict(state: Pick<LearnDrill, 'verdict' | 'isRetried' | 'isA
  * with its feedback and the example on a. Where no field is drawn (the mobile app): where the practice is done, a
  * first try's feedback, the end, and a until the example shows.
  */
-function drillView($: EngineInterface, cfg: Config, note: LearnNote, drill: Drill, run: LearnDrillRun, el: ElementTable, surface: RenderSurface) {
+function drillView($: EngineInterface, cfg: Config, note: LearnNote, drill: Drill, run: LearnDrillRun, el: ElementTable, surface: RenderSurface, caps: PaneCaps) {
   const { Box, Text, Markdown, Button } = el
-  const Progress = el.Progress as ElementConstructor<ProgressProps> | undefined
+  const Progress = busyOf(el, surface, caps)
   const Input = fieldOf(el, surface)
   const state = note.drill
   const isOver = isDrillOver(state)
@@ -7255,7 +7264,7 @@ function noteText(text: string, el: ElementTable) {
  * its heading naming the file the line is in, and `practice` (noteTools': opened, tried, or where to open it) drawn
  * right after that section (1.14.0); after the note when the section is not there to find.
  */
-function noteBody(note: LearnNote, isBusy: boolean, off: string, el: ElementTable, drill?: Drill, practice: JSX.Element | null = null) {
+function noteBody(note: LearnNote, isBusy: boolean, off: string, el: ElementTable, look: { surface: RenderSurface; caps: PaneCaps }, drill?: Drill, practice: JSX.Element | null = null) {
   const { Box, Text } = el
   if (note.status === 'ready') {
     const text = hideDrillAnswer(note.text, drill ? baseName(drill.file) : undefined, { isRuleDrill: build.isRuleDrill })
@@ -7278,7 +7287,7 @@ function noteBody(note: LearnNote, isBusy: boolean, off: string, el: ElementTabl
     )
   }
   // Not written yet (1.14.0): one line on what happened, its one button in the footer; the line names no key.
-  const Progress = el.Progress as ElementConstructor<ProgressProps> | undefined
+  const Progress = busyOf(el, look.surface, look.caps)
   const going = (label: string) => (Progress ? <Progress label={label} color="cyan" /> : <Text color="cyan">{label}…</Text>)
   // The wait first: the write that set it, still under way while the pane redraws, is no call being made.
   if (note.status === 'writing' && isRetryArmed(note)) {
@@ -8426,10 +8435,10 @@ function quizView(
   start: (isDue: boolean) => string = isDue => paneQuizStart(0, 0, isDue),
   isAdded: (item: LearnQuizItem) => boolean = () => false,
   afterOf: (i: number) => Afters = () => NO_AFTERS,
-  look: { caps: PaneCaps; bodyRows: number; left: number } = { caps: { scroll: false, maxLines: false, glyph: false }, bodyRows: 40, left: 0 },
+  look: { caps: PaneCaps; bodyRows: number; left: number } = { caps: PANE_CAPS_NONE, bodyRows: 40, left: 0 },
 ): { footer: FooterPart[]; bodyFor: (isFramed: boolean) => { body: JSX.Element; tail: JSX.Element | null } } {
   const { Box, Text, Markdown, Button } = el
-  const Progress = el.Progress as ElementConstructor<ProgressProps> | undefined
+  const Progress = busyOf(el, surface, look.caps)
   // The mobile app draws no text field yet: there the answer is shown and graded by hand.
   const Input = fieldOf(el, surface)
   const items = current?.items ?? []

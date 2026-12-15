@@ -6,7 +6,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, HINTED_QUESTIONS, THREE_CONCEPTS, THREE_QUESTIONS, cells, contextOf, expectBusy, focusesOf, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
+import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, HINTED_QUESTIONS, THREE_CONCEPTS, THREE_QUESTIONS, busyMark, cells, contextOf, expectBusy, focusesOf, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
 
 const DAY = 86_400_000
 /** A Claude Code that takes every prop the frame draws with. */
@@ -433,6 +433,32 @@ for (const [kind, concepts, line] of [
     await ui.press({ key: 'view-quiz' })
     expect(await ui.find({ type: 'Text', text: line })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /3문제/ })).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+// 1.14.0 cross-review 1: a Progress is the engine's `<label> Running…` with no colour wherever the engine does not keep
+// it (every surface but the terminal of 2.1.337 on); there the pane draws its own cyan `<label>…`, as 1.13.0 did.
+for (const [surface, engine, drawn] of [
+  ['desktop', NEW, 'Text'],
+  ['vscode', NEW, 'Text'],
+  ['terminal', '2.1.330', 'Text'],
+  ['terminal', NEW, 'Progress'],
+] as const) {
+  test(`while the quiz is made on ${surface} ${engine}: the moving mark is the ${drawn === 'Text' ? "pane's own cyan Text, never an English Running…" : "engine's Progress"}`, async ($, on) => {
+    const store = new Map<string, unknown>([['concepts', THREE_CONCEPTS]])
+    const w = world(on, 'hold', null, true, store)
+    w.engine = engine
+    await start($)
+    const ui = await pane($, surface)
+    await ui.press({ key: 'view-quiz' })
+    w.answer = THREE_QUESTIONS
+    await pressStart(ui)
+    await w.clock.settle()
+    expect(await busyMark(ui, '문제를 만드는 중입니다')).toMatchObject({ drawn, color: 'cyan' })
+    expect(await ui.find({ type: 'Text', text: /Running…/ })).toBeUndefined()
+    w.release()
+    await w.clock.settle()
     await ui.unmount()
   })
 }
