@@ -8340,7 +8340,7 @@ const NO_QUIZ_WHY = '노트가 쓰이면 배울 개념이 모여 퀴즈가 됩�
 /** The same once a note is written that taught no concept: the next one with 배울 개념 makes the quiz. */
 const NO_QUIZ_WHY_WRITTEN = '배울 개념이 있는 노트가 쓰이면 퀴즈가 됩니다.'
 /** Every concept known, as the pane says it (ALL_KNOWN_TEXT stays what the quiz run holds and the replies say). */
-const PANE_ALL_KNOWN = '모든 개념이 아는 개념이라 낼 문제가 없습니다 · 되돌리려면 /learn 모른다 개념이름'
+const PANE_ALL_KNOWN = '모든 개념이 아는 개념이라 낼 문제가 없습니다 · 되돌리려면 /learn 모른다 개념 이름'
 /** The graded card's details unfolded in a short framed pane (1.14.0, `자세히 보기`): `<quiz at>:<i>`, in memory only. */
 const quizMore = new Set<string>()
 /** The answer Claude is grading now, for the pane to keep in sight meanwhile (1.14.0): in memory only. */

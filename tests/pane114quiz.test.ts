@@ -6,7 +6,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, HINTED_QUESTIONS, THREE_CONCEPTS, THREE_QUESTIONS, busyMark, cells, contextOf, expectBusy, focusesOf, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
+import { EDIT_A, FIELD_CELLS, NOW, PANE_PROPS, HINTED_QUESTIONS, THREE_CONCEPTS, THREE_QUESTIONS, busyMark, cells, contextOf, expectBusy, focusesOf, learn, keyLineOf, mineKey, pane, pressStart, scrollsOf, start, turn, finish, world } from './flowkit'
 
 const DAY = 86_400_000
 /** A Claude Code that takes every prop the frame draws with. */
@@ -462,3 +462,21 @@ for (const [surface, engine, drawn] of [
     await ui.unmount()
   })
 }
+
+// 1.14.0 cross-review 1: every concept known, the pane's line writes the placeholder as every other place does.
+test('every concept known: the quiz view says so, and how to take one back with /learn 모른다 개념 이름', async ($, on) => {
+  const concepts = { 'c:클로저': { ...THREE_CONCEPTS['c:클로저'], knownAt: NOW - DAY } }
+  const store = new Map<string, unknown>([['concepts', concepts]])
+  const w = world(on, 'ok', null, true, store)
+  w.engine = NEW
+  await start($)
+  const ui = await pane($)
+  await ui.press({ key: 'view-quiz' })
+  if (await ui.find({ type: 'Button', key: 'quiz-new' })) await ui.press({ key: 'quiz-new' })
+  else await learn($, 'quiz')
+  await w.clock.settle()
+  expect(await ui.find({ type: 'Text', text: '모든 개념이 아는 개념이라 낼 문제가 없습니다 · 되돌리려면 /learn 모른다 개념 이름' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /개념이름/ })).toBeUndefined()
+  expect(w.models.length).toBe(0)
+  await ui.unmount()
+})
