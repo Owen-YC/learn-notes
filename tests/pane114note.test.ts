@@ -372,3 +372,29 @@ for (const [surface, engine, drawn] of [
     await ui.unmount()
   })
 }
+
+// 1.14.0 cross-review 1: the concepts view's context row at 56 columns with two-digit counts keeps the week's quiz.
+test('a 56-column concepts view: its context row fits with two-digit counts, the week\'s quiz score in it', async ($, on) => {
+  const at = (n: number) => NOW - n * DAY
+  const concepts = Object.fromEntries(
+    Array.from({ length: 30 }, (_, i) => [`c:개념${i}`, { name: `개념${i}`, count: 1, firstAt: at(i < 10 ? 1 : 20), lastAt: at(i < 10 ? 1 : 20), blurb: '', files: [] }]),
+  )
+  const two = (x: number) => String(x).padStart(2, '0')
+  const day = (n: number) => {
+    const d = new Date(at(n))
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+  }
+  const activity = Object.fromEntries(Array.from({ length: 12 }, (_, n) => [day(n), n === 0 ? { notes: 1, right: 10, wrong: 2 } : { notes: 1, right: 0, wrong: 0 }]))
+  const w = world(on, 'ok', null, true, new Map<string, unknown>([['concepts', concepts], ['activity', activity]]))
+  w.engine = NEW
+  await start($)
+  await turn($, () => $.tool.call(EDIT_A))
+  await finish(w)
+  const ui = await pane($, 'terminal', { ...PANE_PROPS, bodyColumns: 56 })
+  await ui.press({ key: 'view-concepts' })
+  const row = (await ui.find({ key: 'context' }))!.text
+  expect(row).toMatch(/^배운 개념 \d\d개 · .*퀴즈 10\/12/)
+  expect(row).toMatch(/12일째 연속/)
+  expect(cells(row)).toBeLessThanOrEqual(56)
+  await ui.unmount()
+})

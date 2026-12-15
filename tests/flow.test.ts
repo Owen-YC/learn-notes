@@ -746,7 +746,7 @@ test('concepts add up across notes, reach the model and the pane, and land in co
   expect(await ui.find({ type: 'Text', text: /다시 만난 개념/ })).toBeUndefined()
   await ui.press({ key: 'view-concepts' })
   // One context row under the tabs (1.14.0): how many, the week's new ones, the run of days (the quiz's answers once there are any).
-  expect(await contextOf(ui)).toBe('배운 개념 3개 · 최근 7일 새로 3개 · 1일째 연속')
+  expect(await contextOf(ui)).toBe('배운 개념 3개 · 7일 새 3개 · 1일째 연속')
   expect(await ui.find({ type: 'Text', text: /for\.\.\.of 반복문 {2}2번 만남/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /요청:/ })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'prev' })).toBeUndefined()
@@ -908,7 +908,7 @@ test('concepts named like object built-ins are ordinary concepts', async ($, on)
   expect(w.files.get('/home/u/.claude/learning-notes/concepts.md')).toContain('| constructor | 1 |')
   const ui = await pane($)
   await ui.press({ key: 'view-concepts' })
-  expect(await contextOf(ui)).toBe('배운 개념 3개 · 최근 7일 새로 3개 · 1일째 연속')
+  expect(await contextOf(ui)).toBe('배운 개념 3개 · 7일 새 3개 · 1일째 연속')
   await ui.unmount()
 })
 
@@ -954,7 +954,7 @@ test('a concept met once and not since comes back for review, and the reminder s
   await finish(w)
   const ui = await pane($)
   await ui.press({ key: 'view-concepts' })
-  expect(await contextOf(ui)).toMatch(/최근 7일 새로 1개 · 1일째 연속$/)
+  expect(await contextOf(ui)).toMatch(/7일 새 1개 · 1일째 연속$/)
   // 1.14.0: today's review by name, bold by its yellow mark; the key is the chip by the tabs, never named in prose.
   expect(await ui.find({ type: 'Text', text: '● 오늘 복습할 개념 1개' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^오늘 복습할 개념 1개$/ })).toMatchObject({ props: { bold: true } })
@@ -1751,7 +1751,7 @@ test('the day\'s notes and answers make the run of days, shown in the concepts v
   expect((store.get('activity') as Record<string, unknown>)['2026-10-03']).toEqual({ notes: 1, right: 0, wrong: 0 })
   await ui.press({ key: 'view-concepts' })
   // In the concepts view's context row: the run of days and the week's quiz answers (a day with none, no quiz part).
-  expect(await contextOf(ui)).toMatch(/^배운 개념 3개 · 최근 7일 새로 \d개 · 1일째 연속 · 퀴즈 1\/1$/)
+  expect(await contextOf(ui)).toMatch(/^배운 개념 3개 · 7일 새 \d개 · 퀴즈 1\/1 · 1일째 연속$/)
   await ui.unmount()
   const stats = (await learn($, 'stats')).text
   expect(stats).toContain('학습 기록 · 연속 1일째 (가장 길게 2일)')

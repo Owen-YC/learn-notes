@@ -6465,15 +6465,19 @@ function contextRow($: EngineInterface, note: LearnNote, at: number, total: numb
   )
 }
 
-/** Under the tabs in the concepts view: how many, the last seven days, the run of days and the week's quiz. */
+/**
+ * Under the tabs in the concepts view: how many, the last seven days, the week's quiz and the run of days. Short
+ * enough for a 56-column dock with two-digit counts, and the run last, so a narrower cut takes it before the score
+ * (1.14.0 cross-review 1).
+ */
 function conceptsContext(index: Readonly<Record<string, LearnConcept>>, now: number, stats: LearnStats, caps: PaneCaps, el: ElementTable) {
   const { Box, Text } = el
   const total = Object.keys(index).length
   const graded = stats.week.right + stats.week.wrong
   const parts = [
-    ...(total > 0 ? [`최근 7일 새로 ${progressOf(index, now).fresh}개`] : []),
-    ...(stats.streak > 0 ? [`${stats.streak}일째 연속`] : []),
+    ...(total > 0 ? [`7일 새 ${progressOf(index, now).fresh}개`] : []),
     ...(graded > 0 ? [`퀴즈 ${stats.week.right}/${graded}`] : []),
+    ...(stats.streak > 0 ? [`${stats.streak}일째 연속`] : []),
   ]
   return (
     <Box key="context">
